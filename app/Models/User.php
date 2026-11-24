@@ -29,6 +29,7 @@ class User extends Authenticatable
         'learning_speed',
         'retention_rate',
         'custom_roadmap',
+        'study_goal_config',
     ];
 
     /**
@@ -49,6 +50,7 @@ class User extends Authenticatable
     protected $casts = [
         'email_verified_at' => 'datetime',
         'custom_roadmap' => 'array',
+        'study_goal_config' => 'array',
     ];
 
     /**

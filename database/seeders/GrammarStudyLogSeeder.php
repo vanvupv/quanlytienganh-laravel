@@ -16,11 +16,11 @@ class GrammarStudyLogSeeder extends Seeder
     public function run(): void
     {
         // Truncate existing logs
-        \DB::statement('SET FOREIGN_KEY_CHECKS=0;');
+        \Illuminate\Support\Facades\Schema::disableForeignKeyConstraints();
         GrammarStudyLog::truncate();
         GrammarSectionReview::truncate();
         GrammarReview::truncate();
-        \DB::statement('SET FOREIGN_KEY_CHECKS=1;');
+        \Illuminate\Support\Facades\Schema::enableForeignKeyConstraints();
 
         // Get lessons in Topic 1 (12 Thì cơ bản)
         $lessons = GrammarLesson::whereHas('topic', function ($query) {

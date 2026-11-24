@@ -16,10 +16,15 @@ class VocabProperty extends Model
         'stage_id',
         'part_of_speech',
         'meaning',
+        'is_primary',
         'example_sentence',
         'example_translation',
         'topic',
         'reference',
+    ];
+
+    protected $casts = [
+        'is_primary' => 'boolean',
     ];
 
     /**

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\HomeController;
 use App\Http\Controllers\Document\DocumentController;
 use App\Http\Controllers\Grammar\GrammarLessonController;
 use App\Http\Controllers\Listening\ListeningController;
@@ -27,9 +28,8 @@ use App\Http\Controllers\Grammar\GrammarTopicController;
 |
 */
 
-Route::get('/', function () {
-    return view('welcome');
-});
+Route::get('/', [HomeController::class, 'index'])->name('home');
+Route::post('/home/goal', [HomeController::class, 'updateGoal'])->name('home.goal.update');
 
 // Assessment
 Route::resource('assessments', AssessmentController::class, [
@@ -70,6 +70,11 @@ Route::get('/assessments/{id}/export', [AssessmentController::class, 'exportResu
     ->name('assessments.export');
 
 
+// Vocabulary Excel Import / Export / Template (must be before resource route)
+Route::get('/vocabulary/export', [VocabularyController::class, 'exportExcel'])->name('vocabulary.export');
+Route::get('/vocabulary/template', [VocabularyController::class, 'downloadTemplate'])->name('vocabulary.template');
+Route::post('/vocabulary/import', [VocabularyController::class, 'importExcel'])->name('vocabulary.import');
+
 // Vocabulary 
 Route::resource('vocabulary', VocabularyController::class, [
     'names' => [
@@ -87,6 +92,22 @@ Route::resource('vocabulary', VocabularyController::class, [
 Route::get('/vocabulary/{id}/review', [VocabularyController::class, 'review'])->name('vocabulary.review');
 Route::post('/vocabulary/{id}/submit-review', [VocabularyController::class, 'submitReview'])->name('vocabulary.submit-review');
 Route::get('/vocabulary/reviews/{id}', [VocabularyController::class, 'showReview'])->name('vocabulary.reviews.show');
+
+// Vocabulary Lesson Content, Media Upload & Version History Routes
+Route::post('/vocabulary/{id}/lesson-content', [VocabularyController::class, 'saveLessonContent'])->name('vocabulary.lesson-content.save');
+Route::post('/vocabulary/{id}/lesson-media', [VocabularyController::class, 'uploadLessonMedia'])->name('vocabulary.lesson-media.upload');
+Route::post('/vocabulary/{wordId}/lesson-versions/{versionId}/restore', [VocabularyController::class, 'restoreLessonVersion'])->name('vocabulary.lesson-versions.restore');
+Route::post('/vocabulary/{wordId}/lesson-versions/reset-admin', [VocabularyController::class, 'resetLessonToAdminBase'])->name('vocabulary.lesson-versions.reset-admin');
+Route::post('/vocabulary/{wordId}/properties/{propertyId}/primary', [VocabularyController::class, 'setPrimaryMeaning'])->name('vocabulary.properties.primary');
+Route::post('/vocabulary/{id}/frequency', [VocabularyController::class, 'updateFrequency'])->name('vocabulary.frequency.update');
+Route::post('/vocabulary/{id}/study-time/estimate', [VocabularyController::class, 'updateEstimatedStudyTime'])->name('vocabulary.study-time.estimate');
+Route::post('/vocabulary/{id}/study-time/log', [VocabularyController::class, 'logStudySession'])->name('vocabulary.study-time.log');
+
+// Vocabulary Multi-Accent Audio Library Routes
+Route::post('/vocabulary/{id}/audios', [VocabularyController::class, 'storeAudio'])->name('vocabulary.audios.store');
+Route::post('/vocabulary/{wordId}/audios/{audioId}/update', [VocabularyController::class, 'updateAudio'])->name('vocabulary.audios.update');
+Route::post('/vocabulary/{wordId}/audios/{audioId}/default', [VocabularyController::class, 'setDefaultAudio'])->name('vocabulary.audios.default');
+Route::delete('/vocabulary/{wordId}/audios/{audioId}', [VocabularyController::class, 'destroyAudio'])->name('vocabulary.audios.destroy');
 
 // Vocabulary Management Panel (Admin)
 Route::prefix('vocabulary-admin')->name('vocabulary.admin.')->middleware(['auth', 'admin'])->group(function () {
@@ -235,6 +256,14 @@ Route::prefix('achievements-admin')->name('achievements.admin.')->middleware(['a
     Route::post('/store', [\App\Http\Controllers\Admin\AchievementAdminController::class, 'store'])->name('store');
     Route::post('/{id}/update', [\App\Http\Controllers\Admin\AchievementAdminController::class, 'update'])->name('update');
     Route::delete('/{id}', [\App\Http\Controllers\Admin\AchievementAdminController::class, 'destroy'])->name('destroy');
+});
+
+// Project Timeline (Admin Only)
+Route::prefix('admin/project-timeline')->name('admin.timeline.')->middleware(['auth', 'admin'])->group(function () {
+    Route::get('/', [\App\Http\Controllers\Admin\ProjectTimelineController::class, 'index'])->name('index');
+    Route::post('/store', [\App\Http\Controllers\Admin\ProjectTimelineController::class, 'store'])->name('store');
+    Route::post('/{id}/update', [\App\Http\Controllers\Admin\ProjectTimelineController::class, 'update'])->name('update');
+    Route::delete('/{id}', [\App\Http\Controllers\Admin\ProjectTimelineController::class, 'destroy'])->name('destroy');
 });
 
 // Phân hệ quản lý cây phân cấp động (Polymorphic Hierarchy Tree Module)

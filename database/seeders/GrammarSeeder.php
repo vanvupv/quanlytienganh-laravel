@@ -15,11 +15,11 @@ class GrammarSeeder extends Seeder
     public function run(): void
     {
         // Disable foreign key checks for clean truncation
-        \DB::statement('SET FOREIGN_KEY_CHECKS=0;');
+        \Illuminate\Support\Facades\Schema::disableForeignKeyConstraints();
         GrammarLesson::truncate();
         GrammarTopic::truncate();
         GrammarCategory::truncate();
-        \DB::statement('SET FOREIGN_KEY_CHECKS=1;');
+        \Illuminate\Support\Facades\Schema::enableForeignKeyConstraints();
 
         // 1. Create Categories (Giai đoạn)
         $giaiDoan1 = GrammarCategory::create([

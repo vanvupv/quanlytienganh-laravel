@@ -7,11 +7,26 @@
     <div class="row justify-content-center">
         <div class="col-lg-8">
             
+            @php
+                $reviewMode = $review->answers['mode'] ?? 'outline_form';
+                $modeBadges = [
+                    'modular' => ['label' => '🎯 Cấp 1: Ôn theo từng phần', 'bg' => '#dbeafe', 'color' => '#1d4ed8'],
+                    'outline_form' => ['label' => '📋 Cấp 2: Mục lục & Form mẫu', 'bg' => '#fef3c7', 'color' => '#b45309'],
+                    'blank_sheet' => ['label' => '🏆 Cấp 3: Chép toàn bộ & Đối chiếu', 'bg' => '#fee2e2', 'color' => '#b91c1c'],
+                    'flashcard' => ['label' => '🃏 Flashcard lật nhanh', 'bg' => '#dcfce7', 'color' => '#166534'],
+                ];
+                $modeMeta = $modeBadges[$reviewMode] ?? $modeBadges['outline_form'];
+            @endphp
             <!-- Overall Score Summary Header Card -->
             <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; text-align: left;">
                 <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
                     <div>
-                        <span class="badge bg-secondary mb-2" style="font-size: 11px; padding: 5px 10px;">Review Result Report</span>
+                        <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+                            <span class="badge bg-secondary" style="font-size: 11px; padding: 5px 10px;">Review Result Report</span>
+                            <span class="badge rounded-pill fw-semibold" style="background: {{ $modeMeta['bg'] }}; color: {{ $modeMeta['color'] }}; font-size: 11px; padding: 5px 10px;">
+                                {{ $modeMeta['label'] }}
+                            </span>
+                        </div>
                         <h2 class="fw-bold m-0 text-dark" style="font-size: 24px;">📈 Kết Quả Ôn Tập: <span class="font-monospace text-primary">{{ $review->word->word }}</span></h2>
                         <p class="small text-muted mt-1 mb-0">Thời gian nộp bài: {{ $review->created_at->format('H:i - d/m/Y') }}</p>
                     </div>
@@ -66,7 +81,61 @@
 
             <!-- DETAILED COMPARATIVE VIEW -->
 
+            @if($reviewMode === 'blank_sheet' && !empty($review->answers['blank_sheet']))
+                @php $bs = $review->answers['blank_sheet']; @endphp
+                <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; text-align: left;">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 pb-2 border-bottom">
+                        <h5 class="fw-bold text-dark mb-0" style="font-size: 15.5px;">🏆 Đối Chiếu 2 Cột: Bài Bạn Tự Chép vs Tài Liệu Hiện Có</h5>
+                        <span class="badge bg-primary" style="font-size: 11.5px;">Độ khớp từ khóa tự động: {{ $bs['auto_coverage'] ?? 0 }}%</span>
+                    </div>
+
+                    @if(!empty($bs['matched_keywords']) || !empty($bs['missed_keywords']))
+                        <div class="mb-3 d-flex flex-wrap gap-1">
+                            @foreach(($bs['matched_keywords'] ?? []) as $mk)
+                                <span class="badge rounded-pill" style="background: #dcfce7; color: #166534; font-size: 11px;">✔ {{ $mk }}</span>
+                            @endforeach
+                            @foreach(($bs['missed_keywords'] ?? []) as $xk)
+                                <span class="badge rounded-pill" style="background: #fee2e2; color: #991b1b; font-size: 11px;">✘ Thiếu: {{ $xk }}</span>
+                            @endforeach
+                        </div>
+                    @endif
+
+                    <div class="row g-3">
+                        <div class="col-12 col-lg-6">
+                            <div class="p-3 rounded-3 border h-100" style="background: #f8fafc;">
+                                <div class="fw-bold text-primary small mb-2 pb-1 border-bottom">✍️ BÀI BẠN TỰ CHÉP LẠI</div>
+                                <div class="small text-dark" style="white-space: pre-wrap; line-height: 1.65;">{{ $bs['student_text'] ?? '' }}</div>
+                            </div>
+                        </div>
+                        <div class="col-12 col-lg-6">
+                            <div class="p-3 rounded-3 border h-100" style="background: #fcfdff;">
+                                <div class="fw-bold text-success small mb-2 pb-1 border-bottom">📖 TÀI LIỆU BÀI HỌC ĐỐI CHIẾU</div>
+                                <div class="small" style="max-height: 360px; overflow-y: auto; line-height: 1.6;">{!! $bs['reference_html'] ?? '' !!}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            @elseif($reviewMode === 'flashcard' && !empty($review->answers['flashcard']['cards']))
+                <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; text-align: left;">
+                    <h5 class="fw-bold text-dark mb-3 border-bottom pb-2" style="font-size: 15px;">🃏 Chi Tiết Đánh Giá Từng Thẻ Flashcard</h5>
+                    <div class="d-flex flex-column gap-2">
+                        @foreach($review->answers['flashcard']['cards'] as $fc)
+                            <div class="p-3 rounded-3 border d-flex justify-content-between align-items-center gap-2" style="background: #f8fafc;">
+                                <div>
+                                    <span class="badge bg-info text-dark me-1" style="font-size: 10.5px;">{{ $fc['pos'] ?? '' }}</span>
+                                    <strong class="text-dark" style="font-size: 14px;">{{ $fc['meaning'] ?? '' }}</strong>
+                                </div>
+                                <span class="badge {{ ($fc['score'] ?? 0) >= 80 ? 'bg-success' : (($fc['score'] ?? 0) >= 50 ? 'bg-warning text-dark' : 'bg-danger') }}" style="font-size: 11px;">
+                                    {{ $fc['label'] ?? '' }} ({{ $fc['score'] ?? 0 }}đ)
+                                </span>
+                            </div>
+                        @endforeach
+                    </div>
+                </div>
+            @else
+
             <!-- 1. Spelling Recall Comparative -->
+            @if(!empty($review->answers['spelling']))
             <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; text-align: left;">
                 <h5 class="fw-bold text-dark mb-3 border-bottom pb-2 d-flex justify-content-between align-items-center" style="font-size: 15px;">
                     <span>🎯 THỬ THÁCH 1: Viết Chính Tả (Spelling Recall)</span>
@@ -101,8 +170,10 @@
                     </table>
                 </div>
             </div>
+            @endif
 
             <!-- 2. Meaning Layers Comparative -->
+            @if(!empty($meanings))
             <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; text-align: left;">
                 <h5 class="fw-bold text-dark mb-3 border-bottom pb-2" style="font-size: 15px;">
                     ⚡ THỬ THÁCH 2: Ý Nghĩa Đa Tầng Theo Giai Đoạn
@@ -145,6 +216,7 @@
                     </table>
                 </div>
             </div>
+            @endif
 
             <!-- 3. Contextual Translation Comparative -->
             @if(!empty($examples))
@@ -182,10 +254,45 @@
                 </div>
             @endif
 
+            <!-- 4. Multi-Accent Listening Comparative (if selected in Modular mode) -->
+            @if(!empty($review->answers['listening']))
+                @php $lst = $review->answers['listening']; @endphp
+                <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; text-align: left;">
+                    <h5 class="fw-bold text-dark mb-3 border-bottom pb-2 d-flex justify-content-between align-items-center" style="font-size: 15px;">
+                        <span>🎧 NGHE ĐA GIỌNG ({{ $lst['audio_label'] ?? 'Phát âm chuẩn' }})</span>
+                        <span class="badge {{ ($lst['is_correct'] ?? false) ? 'bg-success' : 'bg-danger' }}">
+                            {{ ($lst['is_correct'] ?? false) ? 'Đúng' : 'Sai' }}
+                        </span>
+                    </h5>
+                    <div class="row g-2">
+                        <div class="col-sm-6">
+                            <div class="small text-muted fw-semibold">Bạn nghe &amp; gõ:</div>
+                            <div class="font-monospace fw-bold {{ ($lst['is_correct'] ?? false) ? 'text-success' : 'text-danger' }}" style="font-size: 16px;">
+                                {{ $lst['student'] ?: '[Bỏ trống]' }}
+                            </div>
+                        </div>
+                        <div class="col-sm-6 border-start">
+                            <div class="small text-muted fw-semibold">Đáp án đúng:</div>
+                            <div class="font-monospace fw-bold text-dark" style="font-size: 16px;">
+                                {{ $lst['actual'] ?? $review->word->word }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            @endif
+
+            @if(!empty($review->answers['outline_extra_notes']))
+                <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; text-align: left;">
+                    <h5 class="fw-bold text-dark mb-2 border-bottom pb-2" style="font-size: 15px;">📝 Collocations &amp; Ghi Chú Bạn Đã Điền</h5>
+                    <div class="small text-dark" style="white-space: pre-wrap;">{{ $review->answers['outline_extra_notes'] }}</div>
+                </div>
+            @endif
+            @endif
+
             <!-- Navigation Controls -->
             <div class="d-flex justify-content-between align-items-center mt-4">
-                <a href="{{ route('vocabulary.index', ['word_id' => $review->word_id]) }}" class="btn btn-primary px-4 py-2" style="border-radius: 10px; font-weight: bold; background-color: #2a5298; border-color: #2a5298;">
-                    🌳 Trở lại Sơ đồ Cây Từ Vựng
+                <a href="{{ route('vocabulary.show', $review->word_id) }}" class="btn btn-primary px-4 py-2" style="border-radius: 10px; font-weight: bold; background-color: #2a5298; border-color: #2a5298;">
+                    ← Quay lại Chi tiết từ "{{ $review->word->word }}"
                 </a>
                 <a href="{{ route('vocabulary.review', $review->word_id) }}" class="btn btn-success px-4 py-2 text-white" style="border-radius: 10px; font-weight: bold; background-color: #198754; border-color: #198754;">
                     🔄 Làm lại bài ôn tập

@@ -31,6 +31,16 @@
 
       <span class="text-uppercase tracking-wider fw-bold text-muted px-3 mt-3 mb-1 d-block" style="font-size: 11px; letter-spacing: 1px; color: #475569 !important;">QUẢN TRỊ HỆ THỐNG</span>
 
+      @if(auth()->check() && auth()->user()->role === 'admin')
+      <!-- Timeline Dự Án (Admin Only) -->
+      <li class="nav-item">
+        <a href="{{ route('admin.timeline.index') }}" class="nav-link py-3 px-3 rounded-3 d-flex align-items-center gap-3 text-decoration-none hover-nav-link {{ request()->is('admin/project-timeline*') ? 'active' : '' }}" style="transition: all 0.2s; color: #0f172a; {{ request()->is('admin/project-timeline*') ? 'background: #f1f5f9; font-weight: bold;' : '' }}">
+          <span class="icon d-flex align-items-center justify-content-center" style="width: 24px; height: 24px;">🗓️</span>
+          <span class="text fw-semibold" style="font-size: 15px;">Timeline Dự Án</span>
+        </a>
+      </li>
+      @endif
+
       <!-- Quản Lý Từ Vựng -->
       <li class="nav-item">
         <a href="{{ route('vocabulary.admin.index') }}" class="nav-link py-3 px-3 rounded-3 d-flex align-items-center gap-3 text-decoration-none hover-nav-link {{ request()->is('vocabulary-admin*') ? 'active' : '' }}" style="transition: all 0.2s; color: #0f172a; {{ request()->is('vocabulary-admin*') ? 'background: #f1f5f9; font-weight: bold;' : '' }}">
@@ -172,6 +182,11 @@
               @if(auth()->check() && auth()->user()->role === 'admin')
                 <!-- Shortcut to admin managers -->
                 <li class="dropdown-header text-uppercase text-muted py-1" style="font-size: 9px; font-weight: 800; letter-spacing: 0.5px;">⚙️ Quản Trị (Admin)</li>
+                <li>
+                  <a class="dropdown-item py-1.5 d-flex align-items-center gap-2 small fw-semibold text-primary" href="{{ route('admin.timeline.index') }}">
+                    <span>🗓️</span> Timeline dự án
+                  </a>
+                </li>
                 <li>
                   <a class="dropdown-item py-1.5 d-flex align-items-center gap-2 small text-secondary" href="{{ route('vocabulary.admin.index') }}">
                     <span>🌳</span> Quản lý Từ vựng
