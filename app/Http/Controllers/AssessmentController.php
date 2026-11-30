@@ -2,114 +2,174 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Grammar;
-use App\Models\Result;
-use App\Models\UserAssessment;
-use Illuminate\Http\Request;
-//  Model    
 use App\Models\Assessment;
 use App\Models\AssessmentDetail;
+use App\Models\Grammar;
+use App\Models\QuestionCategory;
+use App\Models\Result;
+use App\Models\UserAssessment;
 use App\Models\Vocabulary;
+use App\Services\AssessmentDocumentService;
+use App\Services\AssessmentExcelService;
+use App\Services\AssessmentGradingService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
-
-//
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Schema;
-
-//
-use Barryvdh\DomPDF\Facade\Pdf;
-
-//
-
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class AssessmentController extends Controller
 {
-    // Index (Student View)
-    public function index()
+    private function currentUserId(): int
+    {
+        return (int) (auth()->id() ?? 1);
+    }
+
+    // =========================================================================
+    // 1. KHO ĐỀ THI & TỔNG QUAN (INDEX)
+    // =========================================================================
+    public function index(Request $request)
     {
         $now = Carbon::now('Asia/Ho_Chi_Minh');
+        $userId = $this->currentUserId();
 
-        // --- Thống kê nhanh ---
-        // -- Lấy tổng buổi sắp diễn ra
-        $upcomingCount = Assessment::where('start_time', '>', $now)
-            ->count();
+        $categories = QuestionCategory::withCount(['assessments', 'questions'])
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
 
-        // -- Lấy tổng buổi đang diễn ra  
-        $ongoingCount = Assessment::where('start_time', '<=', $now)
-            ->where('end_time', '>=', $now)
-            ->count();
+        // Bộ lọc kho đề thi
+        $search = trim((string) $request->query('q', ''));
+        $categoryId = $request->query('category_id');
+        $sourceFilter = $request->query('source');
 
-        // -- Lấy tổng buổi đã hoàn thành
-        $finishedCount = Assessment::where('end_time', '<', $now)
-            ->count();
+        $examsQuery = Assessment::with(['category', 'details'])
+            ->withCount('details');
 
+        if ($search !== '') {
+            $examsQuery->where(function ($q) use ($search) {
+                $q->where('title', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%")
+                    ->orWhere('note', 'like', "%{$search}%");
+            });
+        }
 
-        // --- Danh sách buổi ---
-        // -- Lấy danh sách 
-        $upcomingAssessments = Assessment::where('start_time', '>', $now)
-            ->withCount('userAssessments')              // số học sinh tham gia
-            ->withAvg('userAssessments', 'score')       // điểm trung bình                   
+        if (!empty($categoryId)) {
+            $examsQuery->where('category_id', $categoryId);
+        }
+
+        if (in_array($sourceFilter, ['excel', 'word', 'pdf', 'manual'], true)) {
+            $examsQuery->where('source', $sourceFilter);
+        }
+
+        $allExams = $examsQuery->orderByDesc('created_at')->get();
+
+        // Gắn thống kê lượt thi của user hiện tại cho từng đề
+        $userAttemptsByExam = UserAssessment::where('user_id', $userId)
+            ->orderByDesc('attempt_number')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('assessment_id');
+
+        foreach ($allExams as $exam) {
+            $attempts = $userAttemptsByExam->get($exam->id, collect());
+            $completed = $attempts->where('status', 'completed');
+            $inProgress = $attempts->firstWhere('status', 'in_progress');
+
+            $exam->user_attempt_count = $completed->count();
+            $exam->user_best_percent = $completed->max('percentage');
+            $exam->user_latest_attempt = $completed->first();
+            $exam->user_in_progress = $inProgress;
+
+            // Tóm tắt các loại câu hỏi trong đề
+            $exam->question_type_counts = $exam->details
+                ->groupBy('question_type')
+                ->map(fn ($g) => $g->count())
+                ->toArray();
+        }
+
+        // Thống kê tổng quan
+        $totalExamsCount = Assessment::count();
+        $excelExamsCount = Assessment::where('source', 'excel')->count();
+        $completedUserAttempts = UserAssessment::where('user_id', $userId)
+            ->where('status', 'completed')
+            ->get();
+        $totalAttemptsCount = $completedUserAttempts->count();
+        $avgUserPercent = $totalAttemptsCount > 0
+            ? round((float) $completedUserAttempts->avg('percentage'), 1)
+            : 0;
+        $passedAttemptsCount = $completedUserAttempts->where('is_passed', true)->count();
+
+        // Giữ lại thống kê buổi đánh giá theo khung giờ (tương thích dữ liệu cũ)
+        $upcomingCount = Assessment::whereNotNull('start_time')->where('start_time', '>', $now)->count();
+        $ongoingCount = Assessment::whereNotNull('start_time')->whereNotNull('end_time')
+            ->where('start_time', '<=', $now)->where('end_time', '>=', $now)->count();
+        $finishedCount = Assessment::whereNotNull('end_time')->where('end_time', '<', $now)->count();
+
+        $upcomingAssessments = Assessment::whereNotNull('start_time')
+            ->where('start_time', '>', $now)
+            ->withCount('userAssessments')
             ->orderBy('start_time', 'asc')
             ->get();
 
-        $ongoingAssessments = Assessment::where('start_time', '<=', $now)
+        $ongoingAssessments = Assessment::whereNotNull('start_time')
+            ->whereNotNull('end_time')
+            ->where('start_time', '<=', $now)
             ->where('end_time', '>=', $now)
             ->withCount('userAssessments')
-            ->withAvg('userAssessments', 'score')
             ->orderBy('start_time', 'asc')
             ->get();
 
-        $assessment_full = Assessment::with([
-            'details.results',     // chi tiết đề + kết quả theo từng câu
-            'results',             // toàn bộ kết quả (nếu bạn lưu riêng)
-            'userAssessments.user' // thông tin làm bài + user
-        ])
-            ->where('end_time', '<=', $now)
-            ->orderBy('start_time', 'desc') // sắp xếp từ mới -> cũ
+        $recentAttempts = UserAssessment::with(['assessment.category'])
+            ->where('user_id', $userId)
+            ->where('status', 'completed')
+            ->orderByDesc('finished_at')
+            ->limit(6)
             ->get();
 
-        // Return Data
         return view('assessments.index', compact(
+            'categories',
+            'allExams',
+            'search',
+            'categoryId',
+            'sourceFilter',
+            'totalExamsCount',
+            'excelExamsCount',
+            'totalAttemptsCount',
+            'avgUserPercent',
+            'passedAttemptsCount',
             'upcomingCount',
             'ongoingCount',
             'finishedCount',
             'upcomingAssessments',
             'ongoingAssessments',
-            'assessment_full'
+            'recentAttempts'
         ));
     }
 
-    // Admin Index (Management Panel)
+    // Admin Index (Management Panel — giữ nguyên tương thích)
     public function adminIndex()
     {
         $now = Carbon::now('Asia/Ho_Chi_Minh');
 
-        // --- Thống kê nhanh ---
-        // -- Lấy tổng buổi sắp diễn ra
-        $upcomingCount = Assessment::where('start_time', '>', $now)
-            ->count();
+        $upcomingCount = Assessment::whereNotNull('start_time')->where('start_time', '>', $now)->count();
+        $ongoingCount = Assessment::whereNotNull('start_time')->whereNotNull('end_time')
+            ->where('start_time', '<=', $now)->where('end_time', '>=', $now)->count();
+        $finishedCount = Assessment::whereNotNull('end_time')->where('end_time', '<', $now)->count();
 
-        // -- Lấy tổng buổi đang diễn ra  
-        $ongoingCount = Assessment::where('start_time', '<=', $now)
-            ->where('end_time', '>=', $now)
-            ->count();
-
-        // -- Lấy tổng buổi đã hoàn thành
-        $finishedCount = Assessment::where('end_time', '<', $now)
-            ->count();
-
-
-        // --- Danh sách buổi ---
-        // -- Lấy danh sách 
-        $upcomingAssessments = Assessment::where('start_time', '>', $now)
-            ->withCount('userAssessments')              // số học sinh tham gia
-            ->withAvg('userAssessments', 'score')       // điểm trung bình                   
+        $upcomingAssessments = Assessment::whereNotNull('start_time')
+            ->where('start_time', '>', $now)
+            ->withCount('userAssessments')
+            ->withAvg('userAssessments', 'score')
             ->orderBy('start_time', 'asc')
             ->get();
 
-        $ongoingAssessments = Assessment::where('start_time', '<=', $now)
+        $ongoingAssessments = Assessment::whereNotNull('start_time')
+            ->whereNotNull('end_time')
+            ->where('start_time', '<=', $now)
             ->where('end_time', '>=', $now)
             ->withCount('userAssessments')
             ->withAvg('userAssessments', 'score')
@@ -117,15 +177,13 @@ class AssessmentController extends Controller
             ->get();
 
         $assessment_full = Assessment::with([
-            'details.results',     // chi tiết đề + kết quả theo từng câu
-            'results',             // toàn bộ kết quả (nếu bạn lưu riêng)
-            'userAssessments.user' // thông tin làm bài + user
+            'details.results',
+            'results',
+            'userAssessments.user',
         ])
-            ->where('end_time', '<=', $now)
-            ->orderBy('start_time', 'desc') // sắp xếp từ mới -> cũ
+            ->orderByDesc('created_at')
             ->get();
 
-        // Return Data
         return view('assessments.admin.index', compact(
             'upcomingCount',
             'ongoingCount',
@@ -136,13 +194,341 @@ class AssessmentController extends Controller
         ));
     }
 
-    // Hàm Create (Hàm tạo)            
+    // =========================================================================
+    // 2. IMPORT EXCEL + TEMPLATE + PREVIEW + CONFIRM
+    // =========================================================================
+    public function downloadTemplate(AssessmentExcelService $excelService)
+    {
+        $tmpFile = $excelService->buildTemplateXlsx();
+
+        return response()->download($tmpFile, 'mau-nhap-de-thi.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend(true);
+    }
+
+    public function downloadWordTemplate(AssessmentDocumentService $docService)
+    {
+        $tmpFile = $docService->buildSampleDocx();
+
+        return response()->download($tmpFile, 'mau-nhap-de-thi.docx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ])->deleteFileAfterSend(true);
+    }
+
+    public function exportExamPdf(Request $request, $id)
+    {
+        $assessment = Assessment::with(['category', 'details.category'])->findOrFail($id);
+        $includeAnswers = $request->boolean('answers', false);
+
+        $pdf = Pdf::loadView('assessments.exam-pdf', compact('assessment', 'includeAnswers'))
+            ->setPaper('a4', 'portrait');
+
+        $slug = Str::slug($assessment->title) ?: ('de-thi-' . $assessment->id);
+        $suffix = $includeAnswers ? '-co-dap-an' : '-de-thi';
+
+        return $pdf->download($slug . $suffix . '.pdf');
+    }
+
+    public function exportExamDocx(Request $request, $id, AssessmentDocumentService $docService)
+    {
+        $assessment = Assessment::with(['category', 'details.category'])->findOrFail($id);
+        $includeAnswers = $request->boolean('answers', false);
+
+        $tmpFile = $docService->exportDocx($assessment, $includeAnswers);
+
+        $slug = Str::slug($assessment->title) ?: ('de-thi-' . $assessment->id);
+        $suffix = $includeAnswers ? '-co-dap-an' : '-de-thi';
+
+        return response()->download($tmpFile, $slug . $suffix . '.docx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ])->deleteFileAfterSend(true);
+    }
+
+    public function importForm()
+    {
+        $categories = QuestionCategory::orderBy('sort_order')->orderBy('name')->get();
+        $questionTypes = AssessmentDetail::QUESTION_TYPES;
+
+        return view('assessments.import', compact('categories', 'questionTypes'));
+    }
+
+    public function importPreview(Request $request, AssessmentExcelService $excelService, AssessmentDocumentService $docService)
+    {
+        $validated = $request->validate([
+            'title' => 'required|string|max:255',
+            'category_id' => 'nullable|exists:question_categories,id',
+            'duration' => 'required|integer|min:1|max:360',
+            'passing_score' => 'required|numeric|min:0|max:100',
+            'description' => 'nullable|string|max:2000',
+            'allow_retake' => 'nullable|boolean',
+            'excel_file' => 'required|file|max:15360',
+        ], [
+            'title.required' => 'Vui lòng nhập tên đề thi.',
+            'excel_file.required' => 'Vui lòng chọn file đề thi (.xlsx, .csv, .docx hoặc .pdf).',
+        ]);
+
+        $file = $request->file('excel_file');
+        $ext = strtolower($file->getClientOriginalExtension());
+        if (!in_array($ext, ['xlsx', 'csv', 'txt', 'docx', 'pdf'], true)) {
+            $hint = $ext === 'doc'
+                ? 'File .doc đời cũ (Word 97-2003) không hỗ trợ đọc trực tiếp. Vui lòng mở bằng Word và Save As sang .docx rồi tải lên lại.'
+                : 'Định dạng file không hỗ trợ. Vui lòng tải lên file .xlsx, .csv, .docx hoặc .pdf.';
+            return redirect()->back()->withInput()->with('error', $hint);
+        }
+
+        try {
+            if (in_array($ext, ['docx', 'pdf'], true)) {
+                $parsed = $docService->parseDocumentFile($file->getRealPath(), $ext);
+                $sourceType = $ext === 'docx' ? 'word' : 'pdf';
+            } else {
+                $parsed = $excelService->parseExamFile($file->getRealPath(), $ext);
+                $sourceType = 'excel';
+            }
+        } catch (\Throwable $e) {
+            return redirect()->back()
+                ->withInput()
+                ->with('error', 'Không thể đọc file tải lên: ' . $e->getMessage());
+        }
+
+        $examMeta = [
+            'title' => $validated['title'],
+            'category_id' => $validated['category_id'] ?? null,
+            'duration' => (int) $validated['duration'],
+            'passing_score' => (float) $validated['passing_score'],
+            'description' => $validated['description'] ?? null,
+            'allow_retake' => $request->boolean('allow_retake', true),
+            'original_filename' => $file->getClientOriginalName(),
+            'source_type' => $sourceType,
+        ];
+
+        $previewToken = Str::uuid()->toString();
+        session()->put("assessment_import_preview.{$previewToken}", [
+            'meta' => $examMeta,
+            'questions' => $parsed['questions'],
+            'summary' => $parsed['summary'],
+        ]);
+
+        $categories = QuestionCategory::orderBy('sort_order')->orderBy('name')->get();
+        $selectedCategory = $examMeta['category_id']
+            ? $categories->firstWhere('id', (int) $examMeta['category_id'])
+            : null;
+        $questionTypes = AssessmentDetail::QUESTION_TYPES;
+
+        return view('assessments.import-preview', [
+            'previewToken' => $previewToken,
+            'meta' => $examMeta,
+            'selectedCategory' => $selectedCategory,
+            'questions' => $parsed['questions'],
+            'errorsList' => $parsed['errors'],
+            'warningsList' => $parsed['warnings'],
+            'summary' => $parsed['summary'],
+            'questionTypes' => $questionTypes,
+        ]);
+    }
+
+    public function importConfirm(Request $request)
+    {
+        $token = (string) $request->input('preview_token');
+        $payload = session()->get("assessment_import_preview.{$token}");
+
+        if (!$payload || empty($payload['questions'])) {
+            return redirect()->route('assessments.import.form')
+                ->with('error', 'Phiên xem trước đã hết hạn hoặc không có câu hỏi hợp lệ. Vui lòng tải lại file Excel.');
+        }
+
+        $meta = $payload['meta'];
+        $questions = $payload['questions'];
+        $totalPoints = (float) ($payload['summary']['total_points'] ?? count($questions));
+
+        DB::beginTransaction();
+        try {
+            // Map tên/slug danh mục hiện có
+            $allCategories = QuestionCategory::all();
+            $categoryLookup = [];
+            foreach ($allCategories as $cat) {
+                $categoryLookup[mb_strtolower(trim($cat->name), 'UTF-8')] = $cat->id;
+                $categoryLookup[mb_strtolower(trim($cat->slug), 'UTF-8')] = $cat->id;
+            }
+
+            $sourceType = $meta['source_type'] ?? 'excel';
+            $methodLabel = match ($sourceType) {
+                'word' => 'Import Word (.docx)',
+                'pdf' => 'Import PDF',
+                default => 'Import Excel',
+            };
+
+            $assessment = Assessment::create([
+                'title' => $meta['title'],
+                'description' => $meta['description'],
+                'type' => 'exam',
+                'source' => $sourceType,
+                'category_id' => $meta['category_id'] ?: null,
+                'method' => $methodLabel,
+                'quantity' => count($questions),
+                'start_time' => null,
+                'end_time' => null,
+                'duration' => $meta['duration'],
+                'allow_retake' => $meta['allow_retake'] ?? true,
+                'location' => 'Online',
+                'note' => 'Imported from ' . ($meta['original_filename'] ?? 'Excel'),
+                'min_score' => 0,
+                'min_performance' => $meta['passing_score'],
+                'passing_score' => $meta['passing_score'],
+                'total_points' => $totalPoints,
+                'created_by' => $this->currentUserId(),
+            ]);
+
+            foreach ($questions as $idx => $q) {
+                $catName = trim((string) ($q['category'] ?? ''));
+                $qCatId = $meta['category_id'] ?: null;
+
+                if ($catName !== '') {
+                    $key = mb_strtolower($catName, 'UTF-8');
+                    if (isset($categoryLookup[$key])) {
+                        $qCatId = $categoryLookup[$key];
+                    } else {
+                        // Tự tạo danh mục mới nếu file Excel có danh mục chưa tồn tại
+                        $slugBase = Str::slug($catName) ?: ('cat-' . Str::random(5));
+                        $slug = $slugBase;
+                        $suffix = 1;
+                        while (QuestionCategory::where('slug', $slug)->exists()) {
+                            $slug = $slugBase . '-' . $suffix++;
+                        }
+                        $newCat = QuestionCategory::create([
+                            'name' => $catName,
+                            'slug' => $slug,
+                            'color' => '#2563eb',
+                            'icon' => 'bi-tag',
+                            'sort_order' => 99,
+                        ]);
+                        $categoryLookup[$key] = $newCat->id;
+                        $categoryLookup[$slug] = $newCat->id;
+                        $qCatId = $newCat->id;
+                    }
+                }
+
+                AssessmentDetail::create([
+                    'assessment_id' => $assessment->id,
+                    'question_type' => $q['question_type'],
+                    'category_id' => $qCatId,
+                    'section_title' => $q['section_title'] ?? null,
+                    'passage_group' => $q['passage_group'] ?? null,
+                    'passage_content' => $q['passage_content'] ?? null,
+                    'question' => $q['question'],
+                    'options' => $q['options'] ?? null,
+                    'answer' => $q['answer'] ?? '',
+                    'explanation' => $q['explanation'] ?? null,
+                    'skill' => $catName ?: 'general',
+                    'point' => (float) ($q['point'] ?? 1),
+                    'sort_order' => $idx + 1,
+                ]);
+            }
+
+            DB::commit();
+            session()->forget("assessment_import_preview.{$token}");
+
+            if ($request->input('after_save') === 'do_now') {
+                return redirect()->route('assessments.do', ['id' => $assessment->id, 'retake' => 1])
+                    ->with('success', 'Đã nhập đề thi thành công (' . count($questions) . ' câu hỏi). Bắt đầu làm bài!');
+            }
+
+            return redirect()->route('assessments.index')
+                ->with('success', 'Đã nhập đề thi "' . $assessment->title . '" thành công với ' . count($questions) . ' câu hỏi!');
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Log::error('Import exam confirm error: ' . $e->getMessage());
+            return redirect()->route('assessments.import.form')
+                ->with('error', 'Có lỗi khi lưu đề thi: ' . $e->getMessage());
+        }
+    }
+
+    // =========================================================================
+    // 3. QUẢN LÝ DANH MỤC CÂU HỎI (QUESTION CATEGORIES)
+    // =========================================================================
+    public function categoriesIndex()
+    {
+        $categories = QuestionCategory::withCount(['assessments', 'questions'])
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+
+        $questionTypes = AssessmentDetail::QUESTION_TYPES;
+        $typeStats = AssessmentDetail::select('question_type', DB::raw('COUNT(*) as total'))
+            ->groupBy('question_type')
+            ->pluck('total', 'question_type')
+            ->toArray();
+
+        return view('assessments.categories', compact('categories', 'questionTypes', 'typeStats'));
+    }
+
+    public function categoryStore(Request $request)
+    {
+        $data = $request->validate([
+            'name' => 'required|string|max:120',
+            'description' => 'nullable|string|max:500',
+            'color' => 'nullable|string|max:30',
+            'icon' => 'nullable|string|max:60',
+            'sort_order' => 'nullable|integer|min:0|max:999',
+        ]);
+
+        $slugBase = Str::slug($data['name']) ?: ('cat-' . Str::random(5));
+        $slug = $slugBase;
+        $i = 1;
+        while (QuestionCategory::where('slug', $slug)->exists()) {
+            $slug = $slugBase . '-' . $i++;
+        }
+
+        QuestionCategory::create([
+            'name' => $data['name'],
+            'slug' => $slug,
+            'description' => $data['description'] ?? null,
+            'color' => $data['color'] ?: '#2563eb',
+            'icon' => $data['icon'] ?: 'bi-bookmark-star',
+            'sort_order' => (int) ($data['sort_order'] ?? 0),
+        ]);
+
+        return redirect()->route('assessments.categories.index')
+            ->with('success', 'Đã thêm danh mục câu hỏi "' . $data['name'] . '".');
+    }
+
+    public function categoryUpdate(Request $request, $id)
+    {
+        $category = QuestionCategory::findOrFail($id);
+        $data = $request->validate([
+            'name' => 'required|string|max:120',
+            'description' => 'nullable|string|max:500',
+            'color' => 'nullable|string|max:30',
+            'icon' => 'nullable|string|max:60',
+            'sort_order' => 'nullable|integer|min:0|max:999',
+        ]);
+
+        $category->update([
+            'name' => $data['name'],
+            'description' => $data['description'] ?? null,
+            'color' => $data['color'] ?: $category->color,
+            'icon' => $data['icon'] ?: $category->icon,
+            'sort_order' => (int) ($data['sort_order'] ?? $category->sort_order),
+        ]);
+
+        return redirect()->route('assessments.categories.index')
+            ->with('success', 'Đã cập nhật danh mục "' . $category->name . '".');
+    }
+
+    public function categoryDestroy($id)
+    {
+        $category = QuestionCategory::findOrFail($id);
+        $name = $category->name;
+        $category->delete();
+
+        return redirect()->route('assessments.categories.index')
+            ->with('success', 'Đã xóa danh mục "' . $name . '".');
+    }
+
+    // =========================================================================
+    // 4. TẠO ĐỀ THỦ CÔNG (GIỮ TƯƠNG THÍCH) & XÓA ĐỀ
+    // =========================================================================
     public function store(Request $request)
     {
-
-        // dd($request);         
-
-        // Validate  
         try {
             $data = $request->validate([
                 'topic' => 'required|string|max:255',
@@ -159,145 +545,130 @@ class AssessmentController extends Controller
                 'end_time' => 'required|date|after_or_equal:start_time',
                 'note' => 'nullable|string|max:1000',
             ]);
-
-            //dd($data); // nếu hợp lệ sẽ in ra dữ liệu đã validate
         } catch (ValidationException $e) {
-            dd($e->errors()); // 👈 đây là mảng lỗi validate
+            return redirect()->back()->withErrors($e->errors())->withInput();
         }
 
-        // dd($data);
-
-        //
-        $start = Carbon::now();
-        $end = $start->copy()->addMinutes($data['duration']);
-
         DB::beginTransaction();
-
         try {
-            // 1. Tạo buổi 
-
-            // map topic từ request về enum type
             $topicMap = [
                 'Từ vựng' => 'vocabulary',
                 'Ngữ pháp' => 'grammar',
                 'Hỗn hợp' => 'mixed',
             ];
-
             $type = $topicMap[$data['topic']] ?? 'mixed';
 
-            //       
             $assessment = Assessment::create([
                 'title' => $request->input('title') ?? ($data['topic'] . ' - ' . $data['method']),
-                'type' => $type, // hoặc map về enum tiếng Anh nếu cần
+                'type' => $type,
+                'source' => 'manual',
                 'method' => $data['method'],
                 'quantity' => $data['quantity'],
                 'start_time' => $data['start_time'],
                 'end_time' => $data['end_time'],
                 'duration' => $data['duration'],
-                'note' => $data['note'],
-                'location' => $request->input('location') ?? 'Hà Nội',
+                'allow_retake' => true,
+                'note' => $data['note'] ?? null,
+                'location' => $request->input('location') ?? 'Online',
                 'min_score' => $data['require_score'] ?? 0,
-                'min_performance' => $data['require_completion'] ?? 0,
+                'min_performance' => $data['require_completion'] ?? 50,
+                'passing_score' => $data['require_completion'] ?? 50,
+                'total_points' => $data['quantity'],
+                'created_by' => $this->currentUserId(),
             ]);
 
-            // 2. Sinh chi tiết buổi đánh giá
+            $sortOrder = 1;
             switch ($type) {
                 case 'vocabulary':
                     $query = Vocabulary::query();
-
                     if (!empty($data['from']) && !empty($data['to'])) {
-                        // Nếu có khoảng thì lấy theo khoảng
-                        $words = $query->whereBetween('id', [$data['from'], $data['to']])
-                            ->inRandomOrder()
-                            ->limit($data['quantity'])
-                            ->get();
+                        $words = $query->whereBetween('id', [$data['from'], $data['to']])->inRandomOrder()->limit($data['quantity'])->get();
                     } else {
-                        // Ngược lại thì lấy random toàn bộ
-                        $words = $query->inRandomOrder()
-                            ->limit($data['quantity'])
-                            ->get();
+                        $words = $query->inRandomOrder()->limit($data['quantity'])->get();
                     }
-
                     foreach ($words as $word) {
                         AssessmentDetail::create([
                             'assessment_id' => $assessment->id,
+                            'question_type' => AssessmentDetail::TYPE_FILL_BLANK,
                             'vocabulary_id' => $word->id,
                             'question' => "Nghĩa của từ '{$word->word}' là gì?",
                             'answer' => $word->meaning,
                             'skill' => 'vocabulary',
                             'point' => 1,
+                            'sort_order' => $sortOrder++,
                         ]);
                     }
                     break;
 
                 case 'grammar':
-                    $grammars = Grammar::inRandomOrder()
-                        ->limit($data['quantity'])
-                        ->get();
-
+                    $grammars = Grammar::inRandomOrder()->limit($data['quantity'])->get();
                     foreach ($grammars as $grammar) {
                         AssessmentDetail::create([
                             'assessment_id' => $assessment->id,
+                            'question_type' => AssessmentDetail::TYPE_FILL_BLANK,
                             'grammar_id' => $grammar->id,
                             'question' => $grammar->question,
                             'answer' => $grammar->answer,
                             'skill' => 'grammar',
                             'point' => 1,
+                            'sort_order' => $sortOrder++,
                         ]);
                     }
                     break;
 
                 case 'mixed':
-                    $qty = (int) ceil($data['quantity'] / 2); // chia đều vocabulary và grammar
-
-                    // vocabulary
+                    $qty = (int) ceil($data['quantity'] / 2);
                     $words = Vocabulary::inRandomOrder()->limit($qty)->get();
                     foreach ($words as $word) {
                         AssessmentDetail::create([
                             'assessment_id' => $assessment->id,
+                            'question_type' => AssessmentDetail::TYPE_FILL_BLANK,
                             'vocabulary_id' => $word->id,
                             'question' => "Nghĩa của từ '{$word->word}' là gì?",
                             'answer' => $word->meaning,
                             'skill' => 'vocabulary',
                             'point' => 1,
+                            'sort_order' => $sortOrder++,
                         ]);
                     }
-
-                    // grammar
                     $grammars = Grammar::inRandomOrder()->limit($qty)->get();
                     foreach ($grammars as $grammar) {
                         AssessmentDetail::create([
                             'assessment_id' => $assessment->id,
+                            'question_type' => AssessmentDetail::TYPE_FILL_BLANK,
                             'grammar_id' => $grammar->id,
                             'question' => $grammar->question,
                             'answer' => $grammar->answer,
                             'skill' => 'grammar',
                             'point' => 1,
+                            'sort_order' => $sortOrder++,
                         ]);
                     }
                     break;
             }
 
-            // TODO: grammar, mixed...
-
             DB::commit();
-
             return redirect()->route('assessments.do', $assessment->id)
-                ->with('success', 'Tạo buổi đánh giá thành công');
-
-        } catch (\Exception $e) {
+                ->with('success', 'Tạo buổi đánh giá thành công.');
+        } catch (\Throwable $e) {
             DB::rollBack();
-            return response()->json([
-                'message' => 'Có lỗi xảy ra khi tạo buổi đánh giá',
-                'error' => $e->getMessage(),
-            ], 500);
+            return redirect()->back()->with('error', 'Có lỗi xảy ra khi tạo đề: ' . $e->getMessage());
         }
     }
 
-    // Hàm Get (Lấy đề thi)
+    public function destroy($id)
+    {
+        $assessment = Assessment::findOrFail($id);
+        $title = $assessment->title;
+        $assessment->delete();
+
+        return redirect()->route('assessments.index')
+            ->with('success', 'Đã xóa đề thi "' . $title . '".');
+    }
+
     public function show($id)
     {
-        $assessment = Assessment::with('details')->findOrFail($id);
+        $assessment = Assessment::with(['category', 'details.category'])->findOrFail($id);
 
         return response()->json([
             'message' => 'Lấy đề thi thành công',
@@ -305,429 +676,501 @@ class AssessmentController extends Controller
                 'id' => $assessment->id,
                 'title' => $assessment->title,
                 'type' => $assessment->type,
+                'source' => $assessment->source,
                 'duration' => $assessment->duration,
                 'questions' => $assessment->details->map(function ($detail) {
                     return [
                         'id' => $detail->id,
+                        'question_type' => $detail->question_type,
+                        'section_title' => $detail->section_title,
                         'question' => $detail->question,
+                        'options' => $detail->options,
+                        'point' => $detail->point,
                         'skill' => $detail->skill,
-                        // Nếu sau này có multiple-choice thì trả cả options ra
                     ];
                 }),
-            ]
+            ],
         ]);
     }
 
-    // Hàm Get (Làm đề thi)
-    public function doExam($id)
+    // =========================================================================
+    // 5. GIAO DIỆN LÀM BÀI THI & LÀM LẠI ĐỀ THI (FULL / WRONG_ONLY)
+    // =========================================================================
+    public function doExam(Request $request, $id)
     {
-        // Lấy thông tin Buổi đánh giá
-        $assessment = Assessment::findOrFail($id);
+        $assessment = Assessment::with(['category', 'details.category'])->findOrFail($id);
+        $userId = $this->currentUserId();
 
-        // dd($assessment->details);
+        if ($assessment->details->isEmpty()) {
+            return redirect()->route('assessments.index')
+                ->with('error', 'Đề thi này chưa có câu hỏi nào.');
+        }
 
-        // Lấy thông tin Người đánh giá
-        $userAssessment = UserAssessment::firstOrCreate(
-            [
-                'user_id' => auth()->id() ?? '1',
-                'assessment_id' => $assessment->id
-            ],
-            [
-                'started_at' => now()
-            ]
-        );
+        $retake = $request->boolean('retake', false);
+        $mode = $request->query('mode', 'full');
+        if (!in_array($mode, ['full', 'wrong_only'], true)) {
+            $mode = 'full';
+        }
 
-        // 
-        // dd([
-        //     'Thời gian bắt đầu' => $userAssessment->started_at,
-        //     'Thời gian kết thúc' => $userAssessment->finished_at,
-        //     "Thời gian kết thúc thực tế" => $endTime,
-        //     "Thời gian còn lại" => $remainingSeconds,
-        // ]);
+        // Tìm lượt thi đang dang dở (nếu không bấm làm lại mới)
+        $attempt = null;
+        if (!$retake && $mode === 'full') {
+            $attempt = UserAssessment::where('user_id', $userId)
+                ->where('assessment_id', $assessment->id)
+                ->where('status', 'in_progress')
+                ->orderByDesc('id')
+                ->first();
+        }
 
-        // End time = start + duration
-        $endTime = $userAssessment->started_at->addMinutes($assessment->duration);
+        if (!$attempt) {
+            $questionIds = $assessment->details->pluck('id')->all();
+
+            if ($mode === 'wrong_only') {
+                $lastCompleted = UserAssessment::where('user_id', $userId)
+                    ->where('assessment_id', $assessment->id)
+                    ->where('status', 'completed')
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($lastCompleted) {
+                    $wrongIds = Result::where('user_assessment_id', $lastCompleted->id)
+                        ->where('is_correct', false)
+                        ->pluck('assessment_detail_id')
+                        ->all();
+
+                    if (!empty($wrongIds)) {
+                        $questionIds = array_values(array_intersect($questionIds, $wrongIds));
+                    } else {
+                        return redirect()->route('assessments.result', ['id' => $assessment->id, 'attempt' => $lastCompleted->id])
+                            ->with('success', 'Bạn đã làm đúng tất cả các câu ở lần thi trước!');
+                    }
+                } else {
+                    $mode = 'full';
+                }
+            }
+
+            $nextAttemptNumber = ((int) UserAssessment::where('user_id', $userId)
+                ->where('assessment_id', $assessment->id)
+                ->max('attempt_number')) + 1;
+
+            $selectedDetails = $assessment->details->whereIn('id', $questionIds)->values();
+
+            $attempt = UserAssessment::create([
+                'user_id' => $userId,
+                'assessment_id' => $assessment->id,
+                'attempt_number' => $nextAttemptNumber,
+                'mode' => $mode,
+                'question_ids' => $questionIds,
+                'total_questions' => $selectedDetails->count(),
+                'max_points' => round((float) $selectedDetails->sum('point'), 2),
+                'status' => 'in_progress',
+                'started_at' => now(),
+            ]);
+        }
+
+        // Lọc câu hỏi theo lượt thi hiện tại
+        $activeIds = is_array($attempt->question_ids) && !empty($attempt->question_ids)
+            ? $attempt->question_ids
+            : $assessment->details->pluck('id')->all();
+
+        $questions = $assessment->details->whereIn('id', $activeIds)->values();
+
+        // Nhóm câu hỏi theo Section & Reading Passage
+        $sections = $this->groupQuestionsForDisplay($questions);
+
+        $durationMinutes = max(1, (int) ($assessment->duration ?: 30));
+        $endTime = ($attempt->started_at ?? now())->copy()->addMinutes($durationMinutes);
         $remainingSeconds = max(0, $endTime->timestamp - now()->timestamp);
+        if ($remainingSeconds === 0 && $attempt->status === 'in_progress') {
+            // Nếu user quay lại sau thời gian dài của phiên cũ, cho đủ thời lượng
+            $remainingSeconds = $durationMinutes * 60;
+        }
 
-        //
-        return view(
-            'assessments.do',
-            [
-                'assessment' => $assessment,
-                'endTime' => $endTime,
-                'remainingSeconds' => $remainingSeconds
-            ]
-        );
+        $questionTypes = AssessmentDetail::QUESTION_TYPES;
+
+        return view('assessments.do', compact(
+            'assessment',
+            'attempt',
+            'questions',
+            'sections',
+            'endTime',
+            'remainingSeconds',
+            'questionTypes'
+        ));
     }
 
-    // Hàm Set (Gửi kết quả bài làm)                     
-    public function submit(Request $request, $id)
+    /**
+     * Group ordered questions into sections, and inside each section group consecutive
+     * reading_group questions sharing the same passage_group into a 2-column block.
+     */
+    private function groupQuestionsForDisplay($questions): array
+    {
+        $sections = [];
+        $globalIndex = 1;
+
+        foreach ($questions as $q) {
+            $secTitle = trim((string) ($q->section_title ?: 'Phần chung'));
+            if (!isset($sections[$secTitle])) {
+                $sections[$secTitle] = [
+                    'title' => $secTitle,
+                    'blocks' => [],
+                ];
+            }
+
+            $q->display_index = $globalIndex++;
+
+            if ($q->question_type === AssessmentDetail::TYPE_READING_GROUP && !empty($q->passage_group)) {
+                $groupKey = 'reading_' . $q->passage_group;
+                if (!isset($sections[$secTitle]['blocks'][$groupKey])) {
+                    $sections[$secTitle]['blocks'][$groupKey] = [
+                        'type' => 'reading_group',
+                        'passage_group' => $q->passage_group,
+                        'passage_content' => $q->passage_content,
+                        'questions' => [],
+                    ];
+                }
+                if (empty($sections[$secTitle]['blocks'][$groupKey]['passage_content']) && !empty($q->passage_content)) {
+                    $sections[$secTitle]['blocks'][$groupKey]['passage_content'] = $q->passage_content;
+                }
+                $sections[$secTitle]['blocks'][$groupKey]['questions'][] = $q;
+            } else {
+                $sections[$secTitle]['blocks']['q_' . $q->id] = [
+                    'type' => 'single',
+                    'question' => $q,
+                ];
+            }
+        }
+
+        return array_values($sections);
+    }
+
+    // =========================================================================
+    // 6. NỘP BÀI & CHẤM ĐIỂM TỰ ĐỘNG + TỰ CHẤM TỰ LUẬN
+    // =========================================================================
+    public function submit(Request $request, $id, AssessmentGradingService $gradingService)
     {
         $assessment = Assessment::with('details')->findOrFail($id);
+        $userId = $this->currentUserId();
         $answers = $request->input('answers', []);
-        $userId = auth()->id() ?? 1;
+        $attemptId = $request->input('attempt_id');
 
         DB::beginTransaction();
         try {
-            // Tạo hoặc lấy bản ghi user_assessment (nếu chưa có thì set started_at)
-            $userAssessment = UserAssessment::firstOrCreate(
-                [
+            $attempt = null;
+            if ($attemptId) {
+                $attempt = UserAssessment::where('id', $attemptId)
+                    ->where('user_id', $userId)
+                    ->where('assessment_id', $assessment->id)
+                    ->first();
+            }
+
+            if (!$attempt) {
+                $nextNum = ((int) UserAssessment::where('user_id', $userId)
+                    ->where('assessment_id', $assessment->id)
+                    ->max('attempt_number')) + 1;
+
+                $attempt = UserAssessment::create([
                     'user_id' => $userId,
                     'assessment_id' => $assessment->id,
-                ],
-                [
+                    'attempt_number' => $nextNum,
+                    'mode' => 'full',
+                    'question_ids' => $assessment->details->pluck('id')->all(),
+                    'status' => 'in_progress',
                     'started_at' => now(),
-                ]
-            );
-
-            // Nếu đã có finished_at thì chặn không cho nộp lại
-            if ($userAssessment->finished_at) {
-                return redirect()->route('assessments.result', $assessment->id)
-                    ->with('error', 'Bạn đã nộp bài rồi.');
+                ]);
             }
 
-            $score = 0;
-            $total = $assessment->details->count();
-
-            foreach ($assessment->details as $detail) {
-                $userAnswer = $answers[$detail->id] ?? null;
-
-                // So sánh văn bản an toàn với tiếng Việt (không phân biệt hoa thường)
-                $isCorrect = false;
-                if (
-                    $userAnswer !== null &&
-                    mb_strtolower(trim($userAnswer)) === mb_strtolower(trim($detail->answer))
-                ) {
-                    $isCorrect = true;
-                    $score++;
-                }
-
-                // Lưu / cập nhật kết quả (tránh duplicate)
-                Result::updateOrCreate(
-                    [
-                        'user_id' => $userId,
-                        'assessment_id' => $assessment->id,
-                        'assessment_detail_id' => $detail->id,
-                    ],
-                    [
-                        'user_answer' => $userAnswer,
-                        'is_correct' => $isCorrect,
-                    ]
-                );
+            if ($attempt->status === 'completed') {
+                DB::rollBack();
+                return redirect()->route('assessments.result', ['id' => $assessment->id, 'attempt' => $attempt->id])
+                    ->with('info', 'Lượt thi này đã được nộp trước đó.');
             }
 
-            // Cập nhật finished_at và score cho user_assessment
-            $userAssessment->update([
-                'finished_at' => now(),
-                'score' => $score,
+            $activeIds = is_array($attempt->question_ids) && !empty($attempt->question_ids)
+                ? $attempt->question_ids
+                : $assessment->details->pluck('id')->all();
+
+            $questions = $assessment->details->whereIn('id', $activeIds)->values();
+
+            // Xóa kết quả cũ của riêng attempt này (nếu có)
+            Result::where('user_assessment_id', $attempt->id)->delete();
+
+            foreach ($questions as $detail) {
+                $rawAnswer = $answers[$detail->id] ?? null;
+                $graded = $gradingService->gradeQuestion($detail, $rawAnswer);
+
+                Result::create([
+                    'user_id' => $userId,
+                    'user_assessment_id' => $attempt->id,
+                    'assessment_id' => $assessment->id,
+                    'assessment_detail_id' => $detail->id,
+                    'user_answer' => $graded['serialized_answer'],
+                    'is_correct' => $graded['is_correct'],
+                    'earned_point' => $graded['earned_point'],
+                    'is_graded' => $graded['is_graded'],
+                ]);
+            }
+
+            $finishedAt = now();
+            $startedAt = $attempt->started_at ?? $finishedAt;
+            $durationSeconds = max(1, $finishedAt->diffInSeconds($startedAt));
+
+            $attempt->update([
+                'finished_at' => $finishedAt,
+                'duration_seconds' => $durationSeconds,
+                'status' => 'completed',
             ]);
+
+            $gradingService->recalculateAttempt($attempt);
 
             DB::commit();
 
-            return redirect()->route('assessments.result', $assessment->id)
-                ->with('score', $score)
-                ->with('total', $total);
-
-        } catch (\Exception $e) {
+            return redirect()->route('assessments.result', ['id' => $assessment->id, 'attempt' => $attempt->id])
+                ->with('success', 'Đã nộp bài và chấm điểm hoàn tất!');
+        } catch (\Throwable $e) {
             DB::rollBack();
             Log::error('Submit assessment error: ' . $e->getMessage());
             return redirect()->back()->with('error', 'Có lỗi xảy ra khi nộp bài: ' . $e->getMessage());
         }
     }
 
-    // Hàm Get (Lấy Kết quả)       
-    public function result($id)
+    public function selfGrade(Request $request, $attemptId, AssessmentGradingService $gradingService)
     {
-        // Thông tin buổi đánh giá
-        $assessment = Assessment::with(['details.results'])->findOrFail($id);
-        $userId = auth()->id() ?? 1;
-
-        // Hiệu suất thực tế
-        $userAssessment = DB::table('user_assessments')
-            ->where('assessment_id', $assessment->id)
+        $userId = $this->currentUserId();
+        $attempt = UserAssessment::with(['assessment', 'results.detail'])
+            ->where('id', $attemptId)
             ->where('user_id', $userId)
-            ->first();
+            ->firstOrFail();
 
-        if (!$userAssessment) {
-            return redirect()->route('assessments.do', $assessment->id)
-                ->with('error', 'Bạn chưa thực hiện bài đánh giá này.');
+        $grades = $request->input('grades', []);
+        $notes = $request->input('notes', []);
+
+        DB::beginTransaction();
+        try {
+            foreach ($attempt->results as $res) {
+                if (($res->detail->question_type ?? '') !== AssessmentDetail::TYPE_ESSAY) {
+                    continue;
+                }
+                if (!array_key_exists($res->id, $grades)) {
+                    continue;
+                }
+
+                $maxPt = (float) ($res->detail->point ?? 1);
+                $given = max(0.0, min($maxPt, (float) $grades[$res->id]));
+
+                $res->update([
+                    'earned_point' => round($given, 2),
+                    'is_correct' => $given >= ($maxPt * 0.5),
+                    'is_graded' => true,
+                    'self_note' => trim((string) ($notes[$res->id] ?? '')) ?: null,
+                ]);
+            }
+
+            $gradingService->recalculateAttempt($attempt);
+            DB::commit();
+
+            return redirect()->route('assessments.result', [
+                'id' => $attempt->assessment_id,
+                'attempt' => $attempt->id,
+            ])->with('success', 'Đã lưu điểm tự chấm tự luận và cập nhật tổng điểm!');
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            return redirect()->back()->with('error', 'Không thể lưu điểm tự chấm: ' . $e->getMessage());
+        }
+    }
+
+    // =========================================================================
+    // 7. XEM KẾT QUẢ CHI TIẾT & LỊCH SỬ CÁC LẦN THI
+    // =========================================================================
+    public function result(Request $request, $id)
+    {
+        $assessment = Assessment::with(['category', 'details.category'])->findOrFail($id);
+        $userId = $this->currentUserId();
+
+        $attemptId = $request->query('attempt');
+        if ($attemptId) {
+            $attempt = UserAssessment::with(['results.detail.category'])
+                ->where('id', $attemptId)
+                ->where('assessment_id', $assessment->id)
+                ->where('user_id', $userId)
+                ->firstOrFail();
+        } else {
+            $attempt = UserAssessment::with(['results.detail.category'])
+                ->where('assessment_id', $assessment->id)
+                ->where('user_id', $userId)
+                ->where('status', 'completed')
+                ->orderByDesc('attempt_number')
+                ->orderByDesc('id')
+                ->first();
         }
 
-        // Tổng số câu hỏi
-        $total = $assessment->details->count();
+        if (!$attempt) {
+            return redirect()->route('assessments.do', $assessment->id)
+                ->with('info', 'Bạn chưa hoàn thành lượt thi nào cho đề này.');
+        }
 
-        // Số câu đúng
-        $correctCount = $assessment->details->flatMap->results
+        // Các lượt thi khác của cùng đề này để chuyển nhanh
+        $allAttempts = UserAssessment::where('assessment_id', $assessment->id)
             ->where('user_id', $userId)
-            ->where('is_correct', 1)
-            ->count();
+            ->where('status', 'completed')
+            ->orderByDesc('attempt_number')
+            ->orderByDesc('id')
+            ->get();
 
-        // Số câu sai
-        $wrongCount = $assessment->details->flatMap->results
-            ->where('user_id', $userId)
-            ->where('is_correct', 0)
-            ->whereNotNull('user_answer') // chỉ tính khi có câu trả lời
-            ->count();
+        // Map kết quả theo assessment_detail_id
+        $resultsByDetail = $attempt->results->keyBy('assessment_detail_id');
 
-        // Số câu chưa trả lời
-        $blankCount = $total - ($correctCount + $wrongCount);
+        $activeIds = is_array($attempt->question_ids) && !empty($attempt->question_ids)
+            ? $attempt->question_ids
+            : $assessment->details->pluck('id')->all();
 
-        $correctPercent = $total > 0 ? round(($correctCount / $total) * 100) : 0;
+        $questions = $assessment->details->whereIn('id', $activeIds)->values();
 
-        $wrongByType = $assessment->details
-            ->groupBy('skill')
-            ->map(fn($group) => $group->flatMap->results->where('user_id', $userId)->where('is_correct', 0)->count());
+        // Tính thống kê theo danh mục / kỹ năng
+        $categoryBreakdown = [];
+        $pendingEssayCount = 0;
+        foreach ($questions as $q) {
+            $res = $resultsByDetail->get($q->id);
+            $catLabel = $q->category->name ?? ($q->skill ?: 'Tổng hợp');
+            if (!isset($categoryBreakdown[$catLabel])) {
+                $categoryBreakdown[$catLabel] = ['total' => 0, 'correct' => 0, 'wrong' => 0, 'blank' => 0];
+            }
+            $categoryBreakdown[$catLabel]['total']++;
+            if (!$res || $res->user_answer === null || trim((string) $res->user_answer) === '') {
+                $categoryBreakdown[$catLabel]['blank']++;
+            } elseif ($res->is_correct) {
+                $categoryBreakdown[$catLabel]['correct']++;
+            } else {
+                $categoryBreakdown[$catLabel]['wrong']++;
+            }
 
-        // Điểm (ở đây = số câu đúng, bạn có thể đổi cách tính)
+            if ($q->question_type === AssessmentDetail::TYPE_ESSAY && $res && !$res->is_graded) {
+                $pendingEssayCount++;
+            }
+        }
+
+        $total = $questions->count();
+        $correctCount = (int) $attempt->correct_count;
+        $wrongCount = (int) $attempt->wrong_count;
+        $blankCount = (int) $attempt->blank_count;
+        $correctPercent = round((float) $attempt->percentage, 1);
         $score = $correctCount;
+        $actualDuration = $attempt->duration_formatted;
+        $questionTypes = AssessmentDetail::QUESTION_TYPES;
 
-        // Thời gian làm bài (Thời gian nộp bài - Thời gian bắt đầu làm)                      
-        $startedAt = Carbon::parse($userAssessment->started_at);
-        $finishedAt = Carbon::parse($userAssessment->finished_at);
-        $actualDuration = $finishedAt->diffInMinutes($startedAt);
-
-        //                    
         return view('assessments.result', compact(
             'assessment',
+            'attempt',
+            'allAttempts',
+            'questions',
+            'resultsByDetail',
+            'categoryBreakdown',
+            'pendingEssayCount',
             'score',
             'total',
             'correctCount',
             'wrongCount',
             'blankCount',
             'correctPercent',
-            'wrongByType',
-            'actualDuration'
+            'actualDuration',
+            'questionTypes'
         ));
     }
 
-    public function summary($id)
+    public function examHistory($id)
     {
-        // Load assessment + details + userAssessments (with user)
-        $assessment = Assessment::with(['details.results', 'userAssessments.user'])->findOrFail($id);
-        $total = $assessment->details->count();
-        $userId = auth()->id() ?? 1;
+        $assessment = Assessment::with(['category', 'details.category'])->findOrFail($id);
+        $userId = $this->currentUserId();
 
-        // Detect how results are linked: prefer user_id, else user_assessment_id
-        $hasUserId = Schema::hasColumn('results', 'user_id');
-        $hasUaId = Schema::hasColumn('results', 'user_assessment_id');
-
-        if (!$hasUserId && !$hasUaId) {
-            abort(500, 'Bảng results hiện không có cột user_id hoặc user_assessment_id để liên kết kết quả với người làm. Thêm cột hoặc dùng bảng user_results.');
-        }
-
-        // Cập nhật score = số câu đúng cho mỗi user_assessment
-        foreach ($assessment->userAssessments as $ua) {
-            // --- Tính số lượng câu
-            if ($hasUserId) {
-                $correctCountUser = DB::table('results')
-                    ->where('assessment_id', $assessment->id)
-                    ->where('user_id', $ua->user_id)
-                    ->where('is_correct', 1)
-                    ->count();
-            } else { // group by user_assessment_id
-                $correctCountUser = DB::table('results')
-                    ->where('assessment_id', $assessment->id)
-                    ->where('user_assessment_id', $ua->id)
-                    ->where('is_correct', 1)
-                    ->count();
-            }
-
-            // Lưu SỐ CÂU ĐÚNG vào cột score
-            $ua->score = (int) $correctCountUser;
-            $ua->save();
-        }
-
-        // reload để có scores mới
-        $assessment->load('userAssessments.user');
-
-        //
-        $userAssessments = $assessment->userAssessments->map(function ($ua) {
-            if ($ua->started_at && $ua->finished_at) {
-                $start = Carbon::parse($ua->started_at)->timezone('Asia/Ho_Chi_Minh');
-                $end = Carbon::parse($ua->finished_at)->timezone('Asia/Ho_Chi_Minh');
-                $ua->duration_minutes = $end->diffInMinutes($start);
-                $ua->duration_human = $end->diff($start)->format('%H giờ %I phút %S giây');
-            } else {
-                $ua->duration_minutes = null;
-                $ua->duration_human = null;
-            }
-            return $ua;
-        });
-
-        $participants = $userAssessments->count();
-
-        // Lấy thông tin cá nhân của user hiện tại
-        $currentUserAssessment = $assessment->userAssessments->firstWhere('user_id', $userId);
-        
-        $userCorrectCount = 0;
-        $userWrongCount = 0;
-        $userBlankCount = $total;
-        $userActualDuration = 0;
-
-        if ($currentUserAssessment) {
-            if ($hasUserId) {
-                $userCorrectCount = DB::table('results')
-                    ->where('assessment_id', $assessment->id)
-                    ->where('user_id', $userId)
-                    ->where('is_correct', 1)
-                    ->count();
-                $userWrongCount = DB::table('results')
-                    ->where('assessment_id', $assessment->id)
-                    ->where('user_id', $userId)
-                    ->where('is_correct', 0)
-                    ->whereNotNull('user_answer')
-                    ->count();
-            } else {
-                $userCorrectCount = DB::table('results')
-                    ->where('assessment_id', $assessment->id)
-                    ->where('user_assessment_id', $currentUserAssessment->id)
-                    ->where('is_correct', 1)
-                    ->count();
-                $userWrongCount = DB::table('results')
-                    ->where('assessment_id', $assessment->id)
-                    ->where('user_assessment_id', $currentUserAssessment->id)
-                    ->where('is_correct', 0)
-                    ->whereNotNull('user_answer')
-                    ->count();
-            }
-            $userBlankCount = max(0, $total - ($userCorrectCount + $userWrongCount));
-            
-            if ($currentUserAssessment->started_at && $currentUserAssessment->finished_at) {
-                $userActualDuration = Carbon::parse($currentUserAssessment->started_at)
-                    ->diffInMinutes(Carbon::parse($currentUserAssessment->finished_at));
-            }
-        }
-
-        $userCorrectPercent = $total > 0 ? round(($userCorrectCount / $total) * 100, 1) : 0;
-
-        // collection các số câu đúng (int)
-        $scores = $userAssessments->pluck('score')->map(fn($s) => (int) $s);
-
-        // các chỉ số cơ bản (theo SỐ CÂU ĐÚNG)
-        $avgCorrect = $scores->avg() ?? 0;   // số câu đúng trung bình
-        $highestCorrect = $scores->max() ?? 0;
-        $lowestCorrect = $scores->min() ?? 0;
-
-        // gán ra biến cho view
-        $avgScore = (int) round($avgCorrect);
-        $highestScore = (int) $highestCorrect;
-        $lowestScore = (int) $lowestCorrect;
-
-        // chuyển thành phần trăm nếu cần (1 số chỗ view muốn %)
-        $avgScorePercent = $total > 0 ? round(($avgCorrect / $total) * 100, 1) : 0;
-        $highestScorePercent = $total > 0 ? round(($highestCorrect / $total) * 100, 1) : 0;
-        $lowestScorePercent = $total > 0 ? round(($lowestCorrect / $total) * 100, 1) : 0;
-
-        // tổng số câu đúng của cả lớp
-        $totalCorrectAnswers = $scores->sum();
-
-        // wrongCount tính theo tổng (số học sinh * số câu) - tổng đúng
-        $wrongCount = ($participants * $total) - $totalCorrectAnswers;
-
-        // total answered (non-null user_answer) để tính blank nếu results có user_answer
-        $totalAnswered = DB::table('results')
-            ->where('assessment_id', $assessment->id)
-            ->whereNotNull('user_answer')
-            ->count();
-        
-        $blankCount = max(0, ($participants * $total) - $totalAnswered);
-
-        // tỷ lệ đúng toàn lớp (percent)
-        $correctPercent = ($participants > 0 && $total > 0)
-            ? round(($totalCorrectAnswers / ($participants * $total)) * 100, 1)
-            : 0;
-
-        // phân bố điểm (theo số câu đúng hoặc theo % nếu bạn muốn)
-        $scoreDistribution = [
-            '0-49%' => $scores->filter(fn($s) => $total > 0 ? ($s / $total * 100) < 50 : false)->count(),
-            '50-69%' => $scores->filter(fn($s) => $total > 0 ? ($s / $total * 100) >= 50 && ($s / $total * 100) < 70 : false)->count(),
-            '70-89%' => $scores->filter(fn($s) => $total > 0 ? ($s / $total * 100) >= 70 && ($s / $total * 100) < 90 : false)->count(),
-            '90-100%' => $scores->filter(fn($s) => $total > 0 ? ($s / $total * 100) >= 90 : false)->count(),
-        ];
-
-        // Độ chính xác theo kỹ năng cho biểu đồ
-        $skillStats = $assessment->details
-            ->groupBy('skill')
-            ->map(function ($group) use ($userId) {
-                $grpTotal = $group->count();
-                $grpCorrect = $group->flatMap->results
-                    ->where('user_id', $userId)
-                    ->where('is_correct', 1)
-                    ->count();
-                return [
-                    'correct' => $grpCorrect,
-                    'total' => $grpTotal,
-                    'accuracy' => $grpTotal > 0 ? round(($grpCorrect / $grpTotal) * 100, 1) : 0
-                ];
-            });
-
-        // --- (1) Danh sách từ vựng sai ---
-        // Lấy từ vựng sai của riêng user hiện tại
-        $wrongWords = DB::table('results')
-            ->join('assessment_details', 'results.assessment_detail_id', '=', 'assessment_details.id')
-            ->leftJoin('vocabularies', 'assessment_details.vocabulary_id', '=', 'vocabularies.id')
-            ->where('results.assessment_id', $assessment->id)
-            ->where('results.is_correct', 0)
-            ->where('results.user_id', $userId)
-            ->select(
-                DB::raw('COALESCE(vocabularies.word, assessment_details.question) as word'), 
-                'results.user_answer', 
-                'assessment_details.answer'
-            )
+        $attempts = UserAssessment::where('assessment_id', $assessment->id)
+            ->where('user_id', $userId)
+            ->where('status', 'completed')
+            ->orderBy('attempt_number')
+            ->orderBy('id')
             ->get();
 
-        // --- (2) Bảng theo dõi hiệu suất ---
-        $performanceTracking = $assessment->userAssessments->map(function ($ua) use ($total) {
-            return [
-                'user_name' => $ua->user->name ?? 'N/A',
-                'score' => $ua->score,
-                'score_percent' => $total > 0 ? round(($ua->score / $total) * 100, 1) : 0,
-                'duration' => $ua->duration_human ?? null,
-                'finished_at' => $ua->finished_at ? Carbon::parse($ua->finished_at)->format('d/m/Y H:i') : null,
-            ];
-        });
+        // Tính delta % so với lần thi ngay trước đó
+        $prevPct = null;
+        foreach ($attempts as $att) {
+            $att->delta_percent = $prevPct !== null ? round((float) $att->percentage - $prevPct, 1) : null;
+            $prevPct = (float) $att->percentage;
+        }
 
-        // Trả view (đảm bảo truyền đầy đủ biến)
-        return view('assessments.summary', compact(
-            'assessment',
-            'userAssessments',
-            'total',
-            'participants',
-            'userCorrectCount',
-            'userWrongCount',
-            'userBlankCount',
-            'userActualDuration',
-            'userCorrectPercent',
-            'avgScore',
-            'highestScore',
-            'lowestScore',
-            'avgScorePercent',
-            'highestScorePercent',
-            'lowestScorePercent',
-            'correctPercent',
-            'wrongCount',
-            'blankCount',
-            'scoreDistribution',
-            'skillStats',
-            'wrongWords',
-            'performanceTracking'
-        ));
+        $attemptsDesc = $attempts->reverse()->values();
+
+        // Thống kê các câu hay sai nhất của đề này
+        $mostMissed = Result::select(
+            'assessment_detail_id',
+            DB::raw('COUNT(*) as total_tries'),
+            DB::raw('SUM(CASE WHEN is_correct = 0 THEN 1 ELSE 0 END) as wrong_tries')
+        )
+            ->where('assessment_id', $assessment->id)
+            ->where('user_id', $userId)
+            ->whereNotNull('user_assessment_id')
+            ->groupBy('assessment_detail_id')
+            ->havingRaw('SUM(CASE WHEN is_correct = 0 THEN 1 ELSE 0 END) > 0')
+            ->orderByDesc('wrong_tries')
+            ->limit(10)
+            ->get();
+
+        $detailsMap = $assessment->details->keyBy('id');
+        foreach ($mostMissed as $item) {
+            $item->detail = $detailsMap->get($item->assessment_detail_id);
+        }
+
+        $stats = [
+            'total_attempts' => $attempts->count(),
+            'best_percent' => $attempts->count() > 0 ? round((float) $attempts->max('percentage'), 1) : 0,
+            'avg_percent' => $attempts->count() > 0 ? round((float) $attempts->avg('percentage'), 1) : 0,
+            'latest_percent' => $attempts->count() > 0 ? round((float) $attempts->last()->percentage, 1) : 0,
+            'passed_count' => $attempts->where('is_passed', true)->count(),
+        ];
+
+        return view('assessments.history', compact('assessment', 'attempts', 'attemptsDesc', 'mostMissed', 'stats'));
     }
 
-    // Export File
+    public function allHistory(Request $request)
+    {
+        $userId = $this->currentUserId();
+        $assessmentId = $request->query('assessment_id');
+
+        $query = UserAssessment::with(['assessment.category'])
+            ->where('user_id', $userId)
+            ->where('status', 'completed');
+
+        if (!empty($assessmentId)) {
+            $query->where('assessment_id', $assessmentId);
+        }
+
+        $attempts = $query->orderByDesc('finished_at')->orderByDesc('id')->get();
+        $exams = Assessment::orderBy('title')->get(['id', 'title']);
+
+        $stats = [
+            'total_attempts' => $attempts->count(),
+            'unique_exams' => $attempts->pluck('assessment_id')->unique()->count(),
+            'avg_percent' => $attempts->count() > 0 ? round((float) $attempts->avg('percentage'), 1) : 0,
+            'best_percent' => $attempts->count() > 0 ? round((float) $attempts->max('percentage'), 1) : 0,
+            'passed_count' => $attempts->where('is_passed', true)->count(),
+        ];
+
+        return view('assessments.all-history', compact('attempts', 'exams', 'assessmentId', 'stats'));
+    }
+
+    // =========================================================================
+    // 8. SUMMARY & EXPORT PDF (GIỮ TƯƠNG THÍCH)
+    // =========================================================================
+    public function summary($id)
+    {
+        return redirect()->route('assessments.history.exam', $id);
+    }
+
     public function exportResult($id)
     {
         $assessment = Assessment::with(['details.results'])->findOrFail($id);
 
         $pdf = Pdf::loadView('assessments.result-pdf', compact('assessment'))
-            ->setPaper('a4', 'portrait'); // A4, dọc
+            ->setPaper('a4', 'portrait');
 
-        return $pdf->download('ket-qua-bai-thi.pdf');
+        return $pdf->download('ket-qua-bai-thi-' . $assessment->id . '.pdf');
     }
-
 }
-
-
-
-
-

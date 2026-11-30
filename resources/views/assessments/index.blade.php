@@ -1,274 +1,421 @@
 @extends('assessments.app')
 
-@section('title', 'Đề Thi & Đánh Giá Năng Lực')
+@section('title', 'Kho Đề Thi & Đánh Giá Năng Lực')
 
 @section('content')
-  <style>
-  .assessment__fall {
-    border: 2px solid #dc3545 !important;
-    box-shadow: 0 0 10px rgba(220, 53, 69, 0.4);
+<style>
+  .exam-hub-wrap { padding: 24px 28px 48px; max-width: 1380px; margin: 0 auto; }
+  .exam-stat-card {
+    background: #fff;
+    border-radius: 14px;
+    padding: 18px 20px;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    transition: transform .15s ease;
   }
-
-  .assessment__fall .card-header {
-    background-color: #dc3545 !important;
-    color: #fff !important;
+  .exam-stat-card:hover { transform: translateY(-2px); }
+  .exam-stat-icon {
+    width: 44px; height: 44px; border-radius: 12px;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 1.25rem;
   }
-  </style>
-     
-  <div class="container mt-5">
-    <!-- Start Section 1 -->
-    <section>
-      <h1 class="mb-4">Đề Thi & Đánh Giá Năng Lực</h1>
-    </section>
-    <!-- End Section 1 -->
-    
-    <!-- Start Section 2 - Thống kê nhanh -->
-    <section>
-      <div class="quick_ mb-4">
-        <h2 class="mb-4 fw-bold">Thống kê nhanh</h2>
-        <div class="stats d-flex gap-3 flex-wrap">
-          <div class="stat-card upcoming flex-fill p-4 text-center rounded shadow-sm">
-            <div class="stat-icon mb-2">
-              <i class="bi bi-calendar-event"></i>
-            </div>
-            <h3 class="stat-number">{{ $upcomingCount }}</h3>
-            <p class="stat-label">Sắp diễn ra</p>
-          </div>
-          <div class="stat-card ongoing flex-fill p-4 text-center rounded shadow-sm">
-            <div class="stat-icon mb-2">
-              <i class="bi bi-play-circle"></i>
-            </div>
-            <h3 class="stat-number">{{ $ongoingCount }}</h3>
-            <p class="stat-label">Đang diễn ra</p>
-          </div>
-          <div class="stat-card finished flex-fill p-4 text-center rounded shadow-sm">
-            <div class="stat-icon mb-2">
-              <i class="bi bi-check-circle"></i>
-            </div>
-            <h3 class="stat-number">{{ $finishedCount }}</h3>
-            <p class="stat-label">Đã kết thúc</p>
-          </div>
-        </div>
-      </div>
-    </section>   
-    <!-- End Section 2 - Thống kê nhanh -->
-    
-    <!-- Start Section 3 - Buổi đánh giá sắp diễn ra -->
-    <section class="mb-5">
-      <div class="card border-0 p-0 shadow-none">
-        <div class="card card__upComing mb-4">
-          <!-- Sắp diễn ra -->
-          <div class="section__4_assessment--upComing">
-            <h4>Buổi sắp diễn ra</h4>
-            <div class="table-responsive">
-              <table class="table table-bordered table-hover">
-                <thead class="table-light">
-                  <tr>
-                    <th>STT</th> 
-                    <th>Mã buổi</th> 
-                    <th>Tên buổi đánh giá</th>
-                    <th>Chủ đề</th>
-                    <th>Bắt đầu</th>
-                    <th>Kết thúc</th>
-                    <th>Số lượng câu hỏi</th>
-                    <th>Thời gian làm bài</th>
-                    <th>Yêu cầu làm bài</th>
-                    <th>Trạng thái</th>
-                    <th>Hành động</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @forelse($upcomingAssessments as $assessment)
-                    <tr>
-                      <td>{{ $loop->iteration }}</td>
-                      <td>{{ $assessment->id }}</td>
-                      <td>{{ $assessment->title }}</td>
-                      <td>{{ $assessment->type }}</td>
-                      <td>{{ $assessment->start_time->format('d/m/Y (H\Hi A)') }}</td>
-                      <td>{{ $assessment->end_time->format('d/m/Y (H\Hi A)') }}</td>
-                      <td>{{ $assessment->quantity }}</td>
-                      <td>{{ $assessment->duration }} phút </td>
-                      <td>{{ $assessment->min_score }} Điểm - {{ $assessment->min_performance }} %  </td>
-                      <td><span class="badge bg-warning">Sắp diễn ra</span></td>
-                      <td>
-                        <button class="btn btn-sm btn-secondary" disabled>Chưa bắt đầu</button>
-                      </td>
-                    </tr>
-                  @empty
-                    <tr>
-                      <td colspan="11" class="text-center text-muted">Không có buổi đánh giá nào sắp diễn ra.</td>
-                    </tr>
-                  @endforelse
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-                  
-        <div class="card card__onGoing">
-          <!-- Đang diễn ra -->                                      
-          <div class="section__4_assessment--onGoing">
-            <h4>Buổi đang diễn ra</h4>
-            <div class="table-responsive">
-              <table class="table table-bordered table-hover">
-                <thead class="table-light">
-                  <tr>
-                    <th>STT</th> 
-                    <th>Mã buổi</th> 
-                    <th>Tên buổi đánh giá</th>
-                    <th>Chủ đề</th>
-                    <th>Bắt đầu</th>
-                    <th>Kết thúc</th>
-                    <th>Số lượng câu hỏi</th>
-                    <th>Thời gian làm bài</th>
-                    <th>Yêu cầu làm bài</th>
-                    <th>Trạng thái</th>
-                    <th>Hành động</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @forelse($ongoingAssessments as $assessment)
-                    <tr>
-                      <td>{{ $loop->iteration }}</td>
-                      <td>{{ $assessment->id }}</td>
-                      <td>{{ $assessment->title }}</td>
-                      <td>{{ $assessment->type }}</td>
-                      <td>{{ $assessment->start_time->format('d/m/Y (H\Hi A)') }}</td>
-                      <td>{{ $assessment->end_time->format('d/m/Y (H\Hi A)') }}</td>
-                      <td>{{ $assessment->quantity }}</td>
-                      <td>{{ $assessment->duration }} phút </td>
-                      <td>{{ $assessment->min_score }} Điểm - {{ $assessment->min_performance }} %  </td>
-                      <td><span class="badge bg-primary">Đang diễn ra</span></td>
-                      <td>
-                        <a href="{{ route('assessments.do', $assessment->id) }}" class="btn btn-sm btn-success">Vào thi</a>
-                      </td>
-                    </tr>
-                  @empty
-                    <tr>
-                      <td colspan="11" class="text-center text-muted">Không có buổi đánh giá nào đang diễn ra.</td>
-                    </tr>
-                  @endforelse
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div> 
-    </section>
-    <!-- End Section 3 - Buổi đánh giá sắp diễn ra -->
+  .exam-card {
+    background: #fff;
+    border-radius: 14px;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    transition: all .18s ease;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  .exam-card:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 8px 24px rgba(37, 99, 235, 0.09);
+  }
+  .exam-card-body { padding: 18px 20px; flex: 1; }
+  .exam-card-footer {
+    padding: 12px 20px;
+    border-top: 1px solid #f1f5f9;
+    background: #f8fafc;
+    border-radius: 0 0 14px 14px;
+  }
+  .type-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 0.74rem; padding: 3px 8px; border-radius: 999px;
+    background: #f1f5f9; color: #334155; font-weight: 500;
+  }
+</style>
 
-    <!-- Start Section 4 - Buổi đánh giá kết thúc -->  
-    <section class="mb-5">
-      <h4>Buổi đánh giá đã hoàn thành</h4>
-      <div class="finished-slider">
-        @forelse($assessment_full as $assessment)
-          @php
-            $ua = $assessment->userAssessments->firstWhere('user_id', auth()->id() ?? 1);
-
-            $correct = 0;
-            $total = 0;
-            $duration = null;
-            $efficiency = 0;
-
-            if ($ua) {
-              $correct = $assessment->results
-                ->where('user_id', $ua->user_id)
-                ->where('is_correct', 1)
-                ->count();
-
-              $total = $assessment->results
-                ->where('user_id', $ua->user_id)
-                ->count();
-
-              $duration = $ua->finished_at && $ua->started_at
-                ? $ua->finished_at->diffInMinutes($ua->started_at)
-                : null;
-
-              $efficiency = $duration > 0 ? round(($total / $duration) * 60, 2) : 0;
-            }
-            
-            $requiredEfficiency = 600;
-            $requiredCorrect = 100;
-            
-            $efficiencyPassed = $efficiency > $requiredEfficiency;
-            $correctPassed = $correct >= $requiredCorrect;
-
-            if ($correctPassed || ($correctPassed && $efficiencyPassed)) {
-                $finalResult = "✅ Bài đánh giá đạt yêu cầu";
-                $cardClass = "";
-            } else {
-                $finalResult = "❌ Bài đánh giá không đạt";
-                $cardClass = "assessment__fall";
-            }
-          @endphp
-          <div class="card h-100 m-2 shadow-sm {{ $cardClass }}">
-            <div class="card-header bg-success text-white fw-bold d-flex justify-content-between align-items-center">
-              <span>{{ $assessment->title }}</span>
-              @if($assessment->start_time->isCurrentWeek())
-                <span class="badge bg-warning text-dark">NEW</span>
-              @endif
-            </div>
-            <div class="card-body">
-              @php     
-                $start = $assessment->start_time;
-                $weekOfMonth = intval(ceil($start->day / 7));
-              @endphp
-                      
-              <div>
-                <p><strong>Tuần {{ $weekOfMonth }} Tháng {{ $start->month }} Năm {{ $start->year }}</strong></p>
-                <div><strong>Chủ đề:</strong> {{ $assessment->type }}</div>      
-                <p><strong>Ngày bắt đầu:</strong> {{ $assessment->start_time->format('d/m/Y (H\Hi A)') }}</p>
-                <p><strong>Ngày kết thúc:</strong> {{ $assessment->end_time->format('d/m/Y (H\Hi A)') }}</p>   
-                <p><strong>Thời lượng làm bài:</strong> {{ $assessment->duration }} phút</p>
-                <p><strong>Khối lượng kiến thức:</strong> {{ $assessment->quantity }} câu</p>
-              </div>
-              
-              <hr>
-
-              @php
-                $dayOfWeek = $assessment->start_time->dayOfWeekIso; 
-                $assessmentIndexInWeek = $loop->iteration; 
-              @endphp
-   
-              <p><strong>Bài đánh giá số:</strong> {{ $assessmentIndexInWeek }} trong tuần (Thứ {{ $dayOfWeek }})</p>
-              @if($ua)
-                <p><strong>Ngày đánh giá:</strong> {{ $assessment->start_time->format('d/m/Y (H\Hi A)') }}</p>   
-                <p><strong>Điểm:</strong> {{ $correct }}/{{ $total }}</p>                    
-                <p><strong>Thời gian làm bài:</strong>
-                  {{ $duration ? $duration . ' phút' : 'Chưa hoàn thành' }}
-                </p>
-                <p><strong>Hiệu suất làm bài:</strong> {{ $efficiency }} từ / giờ</p>  
-              @else
-                <p class="text-muted">Bạn chưa tham gia</p>
-              @endif
-
-              <hr>
-
-              <p><strong>Hiệu suất làm bài:</strong> {{ $efficiency }} từ / giờ 
-                (Yêu cầu: {{ $requiredEfficiency }} từ / giờ) 
-                → {!! $efficiencyPassed ? '<span style="color:green;">Đạt</span>' : '<span style="color:red;">Không đạt</span>' !!}
-              </p>
-
-              <p><strong>Kết quả kiến thức:</strong> {{ $correct }}/{{ $total }} 
-                (Yêu cầu: {{ $requiredCorrect }}) 
-                → {!! $correctPassed ? '<span style="color:green;">Đạt</span>' : '<span style="color:red;">Không đạt</span>' !!}
-              </p>
-
-              <hr>
-
-              <h4>{{ $finalResult }}</h4>
-            </div>
-            <div class="card-footer text-center">
-              <a href="{{ route('assessments.summary', $assessment->id) }}" class="btn btn-info btn-sm">
-                Xem kết quả
-              </a>
-            </div>
-          </div>   
-        @empty
-          <div class="text-center text-muted p-4">Không có buổi đánh giá nào đã hoàn thành.</div>
-        @endforelse
-      </div>
-    </section>   
-    <!-- End Section 4 - Buổi đánh giá kết thúc -->    
+<div class="exam-hub-wrap">
+  {{-- Header + Action Toolbar --}}
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+      <h1 class="h3 fw-bold mb-1 text-dark">
+        <i class="bi bi-journal-check text-primary me-2"></i>Tài liệu Đề thi & Đánh giá
+      </h1>
+      <p class="text-muted mb-0">Import đề thi từ Excel, làm bài theo từng dạng câu hỏi, chấm điểm tự động và theo dõi lịch sử tiến bộ.</p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{{ route('assessments.template') }}" class="btn btn-outline-success">
+        <i class="bi bi-file-earmark-excel me-1"></i> Excel mẫu
+      </a>
+      <a href="{{ route('assessments.template.word') }}" class="btn btn-outline-primary">
+        <i class="bi bi-file-earmark-word me-1"></i> Word mẫu
+      </a>
+      <a href="{{ route('assessments.import.form') }}" class="btn btn-primary">
+        <i class="bi bi-cloud-arrow-up me-1"></i> Import Đề (Excel / Word / PDF)
+      </a>
+      <a href="{{ route('assessments.categories.index') }}" class="btn btn-outline-secondary">
+        <i class="bi bi-tags me-1"></i> Danh mục câu hỏi
+      </a>
+      <a href="{{ route('assessments.history.all') }}" class="btn btn-outline-dark">
+        <i class="bi bi-clock-history me-1"></i> Lịch sử thi
+      </a>
+    </div>
   </div>
+
+  {{-- Flash Messages --}}
+  @if(session('success'))
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+      <i class="bi bi-check-circle-fill me-2"></i>{{ session('success') }}
+      <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+  @endif
+  @if(session('error'))
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+      <i class="bi bi-exclamation-triangle-fill me-2"></i>{{ session('error') }}
+      <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+  @endif
+  @if(session('info'))
+    <div class="alert alert-info alert-dismissible fade show" role="alert">
+      <i class="bi bi-info-circle-fill me-2"></i>{{ session('info') }}
+      <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+  @endif
+
+  {{-- Summary Cards --}}
+  <div class="row g-3 mb-4">
+    <div class="col-md-3 col-sm-6">
+      <div class="exam-stat-card d-flex align-items-center gap-3">
+        <div class="exam-stat-icon bg-primary bg-opacity-10 text-primary">
+          <i class="bi bi-collection"></i>
+        </div>
+        <div>
+          <div class="text-muted small">Tổng số đề thi</div>
+          <div class="fs-4 fw-bold text-dark">{{ $totalExamsCount }}</div>
+          <div class="small text-muted">{{ $excelExamsCount }} đề từ Excel</div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3 col-sm-6">
+      <div class="exam-stat-card d-flex align-items-center gap-3">
+        <div class="exam-stat-icon bg-success bg-opacity-10 text-success">
+          <i class="bi bi-check2-all"></i>
+        </div>
+        <div>
+          <div class="text-muted small">Tổng lượt đã thi</div>
+          <div class="fs-4 fw-bold text-dark">{{ $totalAttemptsCount }}</div>
+          <div class="small text-success">{{ $passedAttemptsCount }} lượt đạt chuẩn</div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3 col-sm-6">
+      <div class="exam-stat-card d-flex align-items-center gap-3">
+        <div class="exam-stat-icon bg-info bg-opacity-10 text-info">
+          <i class="bi bi-graph-up-arrow"></i>
+        </div>
+        <div>
+          <div class="text-muted small">Điểm trung bình</div>
+          <div class="fs-4 fw-bold text-dark">{{ $avgUserPercent }}%</div>
+          <div class="small text-muted">Trên tất cả các lần thi</div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3 col-sm-6">
+      <div class="exam-stat-card d-flex align-items-center gap-3">
+        <div class="exam-stat-icon bg-warning bg-opacity-10 text-warning">
+          <i class="bi bi-tags"></i>
+        </div>
+        <div>
+          <div class="text-muted small">Danh mục câu hỏi</div>
+          <div class="fs-4 fw-bold text-dark">{{ $categories->count() }}</div>
+          <div class="small text-muted">Hỗ trợ 7 dạng câu hỏi</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {{-- Filter Bar --}}
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-body py-3">
+      <form method="GET" action="{{ route('assessments.index') }}" class="row g-2 align-items-end">
+        <div class="col-md-5">
+          <label class="form-label small text-muted mb-1">Tìm kiếm đề thi</label>
+          <div class="input-group">
+            <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+            <input type="text" name="q" value="{{ $search }}" class="form-control" placeholder="Nhập tên đề thi, mô tả...">
+          </div>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small text-muted mb-1">Danh mục</label>
+          <select name="category_id" class="form-select">
+            <option value="">-- Tất cả danh mục --</option>
+            @foreach($categories as $cat)
+              <option value="{{ $cat->id }}" {{ (string) $categoryId === (string) $cat->id ? 'selected' : '' }}>
+                {{ $cat->name }} ({{ $cat->assessments_count }})
+              </option>
+            @endforeach
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small text-muted mb-1">Nguồn đề</label>
+          <select name="source" class="form-select">
+            <option value="">Tất cả</option>
+            <option value="excel" {{ $sourceFilter === 'excel' ? 'selected' : '' }}>Import Excel</option>
+            <option value="word" {{ $sourceFilter === 'word' ? 'selected' : '' }}>Import Word (.docx)</option>
+            <option value="pdf" {{ $sourceFilter === 'pdf' ? 'selected' : '' }}>Import PDF</option>
+            <option value="manual" {{ $sourceFilter === 'manual' ? 'selected' : '' }}>Tạo thủ công</option>
+          </select>
+        </div>
+        <div class="col-md-2 d-flex gap-2">
+          <button type="submit" class="btn btn-primary flex-fill">Lọc</button>
+          @if($search || $categoryId || $sourceFilter)
+            <a href="{{ route('assessments.index') }}" class="btn btn-outline-secondary" title="Xóa bộ lọc">
+              <i class="bi bi-x-lg"></i>
+            </a>
+          @endif
+        </div>
+      </form>
+    </div>
+  </div>
+
+  {{-- Exam Cards Grid --}}
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h5 class="fw-bold mb-0">Kho đề thi ({{ $allExams->count() }})</h5>
+  </div>
+
+  @if($allExams->isEmpty())
+    <div class="card border-0 shadow-sm text-center py-5 mb-4">
+      <div class="card-body">
+        <i class="bi bi-file-earmark-spreadsheet display-4 text-muted mb-3 d-block"></i>
+        <h5 class="fw-bold">Chưa có đề thi nào</h5>
+        <p class="text-muted mb-4">Hãy tải file Excel mẫu (đã có sẵn ví dụ cho cả 7 dạng câu hỏi) và Import để trải nghiệm ngay!</p>
+        <div class="d-flex justify-content-center gap-2">
+          <a href="{{ route('assessments.template') }}" class="btn btn-outline-success">
+            <i class="bi bi-download me-1"></i> Tải Excel mẫu
+          </a>
+          <a href="{{ route('assessments.import.form') }}" class="btn btn-primary">
+            <i class="bi bi-cloud-arrow-up me-1"></i> Import Đề thi đầu tiên
+          </a>
+        </div>
+      </div>
+    </div>
+  @else
+    @php $typeMeta = \App\Models\AssessmentDetail::QUESTION_TYPES; @endphp
+    <div class="row g-3 mb-5">
+      @foreach($allExams as $exam)
+        <div class="col-lg-4 col-md-6">
+          <div class="exam-card">
+            <div class="exam-card-body">
+              <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                <div class="d-flex flex-wrap gap-1">
+                  @if($exam->category)
+                    <span class="badge" style="background-color: {{ $exam->category->color }};">
+                      <i class="bi {{ $exam->category->icon }} me-1"></i>{{ $exam->category->name }}
+                    </span>
+                  @else
+                    <span class="badge bg-secondary">Tổng hợp</span>
+                  @endif
+
+                  @if($exam->source === 'excel')
+                    <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">
+                      <i class="bi bi-file-earmark-excel me-1"></i>Excel
+                    </span>
+                  @elseif($exam->source === 'word')
+                    <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25">
+                      <i class="bi bi-file-earmark-word me-1"></i>Word
+                    </span>
+                  @elseif($exam->source === 'pdf')
+                    <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25">
+                      <i class="bi bi-file-earmark-pdf me-1"></i>PDF
+                    </span>
+                  @endif
+                </div>
+
+                <form action="{{ route('assessments.destroy', $exam->id) }}" method="POST"
+                      onsubmit="return confirm('Bạn có chắc muốn xóa đề thi này cùng toàn bộ lịch sử làm bài?');">
+                  @csrf
+                  @method('DELETE')
+                  <button type="submit" class="btn btn-sm btn-link text-danger p-0" title="Xóa đề thi">
+                    <i class="bi bi-trash"></i>
+                  </button>
+                </form>
+              </div>
+
+              <h5 class="fw-bold mb-1 text-dark">{{ $exam->title }}</h5>
+              @if($exam->description)
+                <p class="text-muted small mb-2">{{ \Illuminate\Support\Str::limit($exam->description, 100) }}</p>
+              @endif
+
+              <div class="d-flex flex-wrap gap-3 small text-muted my-2">
+                <span><i class="bi bi-list-ol me-1"></i><strong>{{ $exam->details_count }}</strong> câu</span>
+                <span><i class="bi bi-clock me-1"></i><strong>{{ $exam->duration }}</strong> phút</span>
+                <span><i class="bi bi-award me-1"></i>Đạt ≥ <strong>{{ (int) ($exam->passing_score ?: 50) }}%</strong></span>
+              </div>
+
+              {{-- Question type pills --}}
+              @if(!empty($exam->question_type_counts))
+                <div class="d-flex flex-wrap gap-1 mt-2">
+                  @foreach($exam->question_type_counts as $qType => $qCount)
+                    @php $meta = $typeMeta[$qType] ?? ['label' => $qType, 'icon' => 'bi-question-circle']; @endphp
+                    <span class="type-pill">
+                      <i class="bi {{ $meta['icon'] }}"></i>
+                      {{ $meta['label'] }} ({{ $qCount }})
+                    </span>
+                  @endforeach
+                </div>
+              @endif
+
+              {{-- User attempt status --}}
+              <div class="mt-3 pt-2 border-top d-flex justify-content-between align-items-center small">
+                @if($exam->user_attempt_count > 0)
+                  <span class="text-muted">
+                    Đã thi <strong>{{ $exam->user_attempt_count }}</strong> lần
+                  </span>
+                  <span class="fw-bold {{ ($exam->user_best_percent ?? 0) >= ($exam->passing_score ?: 50) ? 'text-success' : 'text-danger' }}">
+                    Cao nhất: {{ round((float) $exam->user_best_percent, 1) }}%
+                  </span>
+                @else
+                  <span class="text-muted fst-italic">Chưa thi lần nào</span>
+                  <span class="badge bg-light text-dark border">Mới</span>
+                @endif
+              </div>
+            </div>
+
+            <div class="exam-card-footer d-flex flex-wrap gap-2">
+              @if($exam->user_in_progress)
+                <a href="{{ route('assessments.do', $exam->id) }}" class="btn btn-sm btn-warning flex-fill fw-semibold">
+                  <i class="bi bi-play-fill me-1"></i>Tiếp tục làm (Lần #{{ $exam->user_in_progress->attempt_number }})
+                </a>
+              @elseif($exam->user_attempt_count > 0)
+                <a href="{{ route('assessments.do', ['id' => $exam->id, 'retake' => 1]) }}" class="btn btn-sm btn-primary flex-fill fw-semibold">
+                  <i class="bi bi-arrow-repeat me-1"></i>Làm lại đề
+                </a>
+                <a href="{{ route('assessments.result', ['id' => $exam->id, 'attempt' => $exam->user_latest_attempt->id]) }}"
+                   class="btn btn-sm btn-outline-success" title="Xem kết quả gần nhất">
+                  <i class="bi bi-eye"></i>
+                </a>
+              @else
+                <a href="{{ route('assessments.do', ['id' => $exam->id, 'retake' => 1]) }}" class="btn btn-sm btn-primary flex-fill fw-semibold">
+                  <i class="bi bi-play-circle me-1"></i>Bắt đầu làm bài
+                </a>
+              @endif
+
+              <a href="{{ route('assessments.history.exam', $exam->id) }}" class="btn btn-sm btn-outline-secondary" title="Lịch sử các lần thi">
+                <i class="bi bi-clock-history"></i>
+              </a>
+
+              <div class="dropdown">
+                <button class="btn btn-sm btn-outline-dark dropdown-toggle" type="button" data-bs-toggle="dropdown" title="Xuất file PDF / Word">
+                  <i class="bi bi-download"></i>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                  <li><h6 class="dropdown-header small">Xuất PDF (.pdf)</h6></li>
+                  <li>
+                    <a class="dropdown-item small" href="{{ route('assessments.export.pdf', $exam->id) }}">
+                      <i class="bi bi-file-earmark-pdf text-danger me-1"></i> Bản đề thi (không đáp án)
+                    </a>
+                  </li>
+                  <li>
+                    <a class="dropdown-item small" href="{{ route('assessments.export.pdf', ['id' => $exam->id, 'answers' => 1]) }}">
+                      <i class="bi bi-file-earmark-pdf-fill text-danger me-1"></i> Bản có đáp án & lời giải
+                    </a>
+                  </li>
+                  <li><hr class="dropdown-divider"></li>
+                  <li><h6 class="dropdown-header small">Xuất Word (.docx)</h6></li>
+                  <li>
+                    <a class="dropdown-item small" href="{{ route('assessments.export.docx', $exam->id) }}">
+                      <i class="bi bi-file-earmark-word text-primary me-1"></i> Bản đề thi (không đáp án)
+                    </a>
+                  </li>
+                  <li>
+                    <a class="dropdown-item small" href="{{ route('assessments.export.docx', ['id' => $exam->id, 'answers' => 1]) }}">
+                      <i class="bi bi-file-earmark-word-fill text-primary me-1"></i> Bản có đáp án & lời giải
+                    </a>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      @endforeach
+    </div>
+  @endif
+
+  {{-- Recent Attempts Table --}}
+  @if($recentAttempts->isNotEmpty())
+    <div class="card border-0 shadow-sm">
+      <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+        <h5 class="fw-bold mb-0"><i class="bi bi-clock-history text-primary me-2"></i>Các lần thi gần đây của bạn</h5>
+        <a href="{{ route('assessments.history.all') }}" class="btn btn-sm btn-outline-primary">Xem tất cả</a>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead class="table-light">
+            <tr>
+              <th>Đề thi</th>
+              <th class="text-center">Lần thi</th>
+              <th class="text-center">Chế độ</th>
+              <th class="text-center">Đúng / Tổng</th>
+              <th class="text-center">Điểm (%)</th>
+              <th class="text-center">Thời gian làm</th>
+              <th>Hoàn thành lúc</th>
+              <th class="text-end">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            @foreach($recentAttempts as $att)
+              <tr>
+                <td>
+                  <div class="fw-semibold">{{ $att->assessment->title ?? 'Đề thi đã xóa' }}</div>
+                  @if($att->assessment && $att->assessment->category)
+                    <span class="badge small" style="background-color: {{ $att->assessment->category->color }};">
+                      {{ $att->assessment->category->name }}
+                    </span>
+                  @endif
+                </td>
+                <td class="text-center"><span class="badge bg-light text-dark border">#{{ $att->attempt_number }}</span></td>
+                <td class="text-center">
+                  @if($att->mode === 'wrong_only')
+                    <span class="badge bg-warning text-dark">Ôn câu sai</span>
+                  @else
+                    <span class="badge bg-primary bg-opacity-10 text-primary">Toàn bộ đề</span>
+                  @endif
+                </td>
+                <td class="text-center fw-semibold">{{ $att->correct_count }} / {{ $att->total_questions }}</td>
+                <td class="text-center">
+                  <span class="badge {{ $att->is_passed ? 'bg-success' : 'bg-danger' }}">
+                    {{ round((float) $att->percentage, 1) }}%
+                  </span>
+                </td>
+                <td class="text-center small text-muted">{{ $att->duration_formatted }}</td>
+                <td class="small text-muted">{{ $att->finished_at ? $att->finished_at->format('d/m/Y H:i') : '-' }}</td>
+                <td class="text-end">
+                  @if($att->assessment)
+                    <a href="{{ route('assessments.result', ['id' => $att->assessment_id, 'attempt' => $att->id]) }}"
+                       class="btn btn-sm btn-outline-primary">
+                      Xem chi tiết
+                    </a>
+                  @endif
+                </td>
+              </tr>
+            @endforeach
+          </tbody>
+        </table>
+      </div>
+    </div>
+  @endif
+</div>
 @endsection

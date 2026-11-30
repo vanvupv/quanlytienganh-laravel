@@ -36,7 +36,24 @@ use App\Http\Controllers\Grammar\GrammarEvaluationController;
 Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::post('/home/goal', [HomeController::class, 'updateGoal'])->name('home.goal.update');
 
-// Assessment
+// Assessment — Excel / Word / PDF Import, Templates, Categories & History (phải đặt trước resource route)
+Route::get('/assessments/template', [AssessmentController::class, 'downloadTemplate'])->name('assessments.template');
+Route::get('/assessments/template-word', [AssessmentController::class, 'downloadWordTemplate'])->name('assessments.template.word');
+Route::get('/assessments/import', [AssessmentController::class, 'importForm'])->name('assessments.import.form');
+Route::post('/assessments/import/preview', [AssessmentController::class, 'importPreview'])->name('assessments.import.preview');
+Route::post('/assessments/import/confirm', [AssessmentController::class, 'importConfirm'])->name('assessments.import.confirm');
+
+Route::prefix('assessments/categories')->name('assessments.categories.')->group(function () {
+    Route::get('/', [AssessmentController::class, 'categoriesIndex'])->name('index');
+    Route::post('/', [AssessmentController::class, 'categoryStore'])->name('store');
+    Route::put('/{id}', [AssessmentController::class, 'categoryUpdate'])->name('update');
+    Route::delete('/{id}', [AssessmentController::class, 'categoryDestroy'])->name('destroy');
+});
+
+Route::get('/assessments/history', [AssessmentController::class, 'allHistory'])->name('assessments.history.all');
+Route::post('/assessments/attempts/{attemptId}/self-grade', [AssessmentController::class, 'selfGrade'])->name('assessments.attempts.self-grade');
+
+// Assessment Resource
 Route::resource('assessments', AssessmentController::class, [
     'names' => [
         'index' => 'assessments.index',
@@ -54,25 +71,27 @@ Route::prefix('assessments-admin')->name('assessments.admin.')->middleware(['aut
     Route::get('/', [AssessmentController::class, 'adminIndex'])->name('index');
 });
 
-// Lấy đề thi                                                
-Route::get('/assessments/{id}', [AssessmentController::class, 'show'])->name('assessments.show');
-
-// Làm đề thi    
+// Làm đề thi
 Route::get('/assessments/{id}/do', [AssessmentController::class, 'doExam'])->name('assessments.do');
 
 // Gửi bài thi
 Route::post('/assessments/{id}/submit', [AssessmentController::class, 'submit'])->name('assessments.submit');
 
-// Kết quả
+// Kết quả & Lịch sử theo từng đề thi
 Route::get('/assessments/{id}/result', [AssessmentController::class, 'result'])->name('assessments.result');
+Route::get('/assessments/{id}/history', [AssessmentController::class, 'examHistory'])->name('assessments.history.exam');
 
 // Route bổ sung cho summary
 Route::get('/assessments/{id}/summary', [AssessmentController::class, 'summary'])
     ->name('assessments.summary');
 
-// Export PDF    
+// Export PDF & Word (.docx)
 Route::get('/assessments/{id}/export', [AssessmentController::class, 'exportResult'])
     ->name('assessments.export');
+Route::get('/assessments/{id}/export-pdf', [AssessmentController::class, 'exportExamPdf'])
+    ->name('assessments.export.pdf');
+Route::get('/assessments/{id}/export-docx', [AssessmentController::class, 'exportExamDocx'])
+    ->name('assessments.export.docx');
 
 
 // Vocabulary Excel Import / Export / Template (must be before resource route)
