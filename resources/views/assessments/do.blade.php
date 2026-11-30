@@ -76,7 +76,11 @@
       <i class="bi bi-check2-square text-primary"></i>
       <span class="small">Đã làm: <strong id="answeredCount">0</strong> / {{ $questions->count() }}</span>
     </div>
-    <div class="px-3 py-2 rounded bg-danger bg-opacity-10 border border-danger border-opacity-25 text-danger fw-bold d-flex align-items-center gap-2">
+    <div class="px-3 py-2 rounded bg-light border d-flex align-items-center gap-2">
+      <i class="bi bi-hourglass-split text-secondary"></i>
+      <span class="small">Thời gian đã làm: <strong id="elapsedTimer">00:00</strong></span>
+    </div>
+    <div class="px-3 py-2 rounded bg-danger bg-opacity-10 border border-danger border-opacity-25 text-danger fw-bold d-flex align-items-center gap-2" title="Thời gian còn lại">
       <i class="bi bi-stopwatch"></i>
       <span id="examTimer">--:--</span>
     </div>
@@ -375,19 +379,25 @@ document.addEventListener('DOMContentLoaded', function () {
 
   form.addEventListener('submit', handleSubmitConfirm);
 
-  // Countdown timer
+  // Countdown & Elapsed timer
   let remaining = {{ (int) $remainingSeconds }};
+  let elapsed = Math.max(0, {{ (int) (($assessment->duration ?: 30) * 60) }} - remaining);
   const timerEl = document.getElementById('examTimer');
+  const elapsedEl = document.getElementById('elapsedTimer');
+
+  function formatClock(totalSecs) {
+    const hrs = Math.floor(totalSecs / 3600);
+    const mins = Math.floor((totalSecs % 3600) / 60);
+    const secs = totalSecs % 60;
+    if (hrs > 0) {
+      return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
 
   function renderTimer() {
-    const hrs = Math.floor(remaining / 3600);
-    const mins = Math.floor((remaining % 3600) / 60);
-    const secs = remaining % 60;
-    if (hrs > 0) {
-      timerEl.textContent = `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    } else {
-      timerEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    }
+    timerEl.textContent = formatClock(remaining);
+    if (elapsedEl) elapsedEl.textContent = formatClock(elapsed);
   }
 
   renderTimer();
@@ -400,6 +410,7 @@ document.addEventListener('DOMContentLoaded', function () {
       return;
     }
     remaining--;
+    elapsed++;
     renderTimer();
   }, 1000);
 });

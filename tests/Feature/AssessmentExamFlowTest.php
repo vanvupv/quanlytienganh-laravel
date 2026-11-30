@@ -271,4 +271,51 @@ class AssessmentExamFlowTest extends TestCase
         @unlink($sampleDocx);
         @unlink($tmpPdf);
     }
+
+    public function test_roadmap_assessment_linking_flow(): void
+    {
+        $user = User::first() ?? User::factory()->create();
+        $this->actingAs($user);
+
+        $exam = Assessment::create([
+            'title' => 'Đề kiểm tra Chặng 1 Lộ trình',
+            'type' => 'exam',
+            'source' => 'excel',
+            'duration' => 15,
+            'passing_score' => 70,
+            'total_points' => 10,
+            'created_by' => $user->id,
+        ]);
+
+        // 1. Gắn đề thi vào chặng step_1
+        $this->post(route('assessments.roadmap.attach'), [
+            'roadmap_step_id' => 'step_1',
+            'assessment_id' => $exam->id,
+        ])->assertRedirect();
+
+        // 2. Trang /roadmap hiển thị đề thi đã gắn
+        $this->get(route('roadmap.index'))
+            ->assertStatus(200)
+            ->assertSee('Đề kiểm tra Chặng 1 Lộ trình')
+            ->assertSee('Tiến độ đề thi:');
+
+        // 3. Trang /assessments lọc theo roadmap_step_id=step_1 trả về đúng đề thi
+        $this->get(route('assessments.index', ['roadmap_step_id' => 'step_1']))
+            ->assertStatus(200)
+            ->assertSee('Đề kiểm tra Chặng 1 Lộ trình');
+
+        // 4. Gỡ đề thi khỏi chặng step_1
+        $this->delete(route('assessments.roadmap.detach'), [
+            'roadmap_step_id' => 'step_1',
+            'assessment_id' => $exam->id,
+        ])->assertRedirect();
+
+        $this->assertDatabaseMissing('roadmap_step_assessments', [
+            'user_id' => $user->id,
+            'roadmap_step_id' => 'step_1',
+            'assessment_id' => $exam->id,
+        ]);
+
+        $exam->delete();
+    }
 }

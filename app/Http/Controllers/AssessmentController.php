@@ -7,6 +7,8 @@ use App\Models\AssessmentDetail;
 use App\Models\Grammar;
 use App\Models\QuestionCategory;
 use App\Models\Result;
+use App\Models\RoadmapStepAssessment;
+use App\Models\User;
 use App\Models\UserAssessment;
 use App\Models\Vocabulary;
 use App\Services\AssessmentDocumentService;
@@ -28,6 +30,35 @@ class AssessmentController extends Controller
         return (int) (auth()->id() ?? 1);
     }
 
+    /**
+     * Lấy danh sách chặng lộ trình của user hiện tại (từ users.custom_roadmap).
+     *
+     * @return array<int, array{id: string, title: string, icon: string}>
+     */
+    public static function getUserRoadmapSteps(int $userId): array
+    {
+        $user = User::find($userId) ?? User::first();
+        $raw = ($user && is_array($user->custom_roadmap) && count($user->custom_roadmap) > 0)
+            ? $user->custom_roadmap
+            : [
+                ['id' => 'step_1', 'title' => 'Từ hỏi cơ bản', 'icon' => '❓'],
+                ['id' => 'step_2', 'title' => 'Động từ / Trợ động từ', 'icon' => '📗'],
+                ['id' => 'step_3', 'title' => '12 Thì Tiếng Anh', 'icon' => '⏱️'],
+                ['id' => 'step_4', 'title' => 'Đánh giá tổng hợp (Assessment)', 'icon' => '📝'],
+            ];
+
+        $steps = [];
+        foreach ($raw as $idx => $s) {
+            $id = (string) ($s['id'] ?? ('step_' . ($idx + 1)));
+            $steps[] = [
+                'id' => $id,
+                'title' => (string) ($s['title'] ?? ('Chặng ' . ($idx + 1))),
+                'icon' => (string) ($s['icon'] ?? '📌'),
+            ];
+        }
+        return $steps;
+    }
+
     // =========================================================================
     // 1. KHO ĐỀ THI & TỔNG QUAN (INDEX)
     // =========================================================================
@@ -45,6 +76,13 @@ class AssessmentController extends Controller
         $search = trim((string) $request->query('q', ''));
         $categoryId = $request->query('category_id');
         $sourceFilter = $request->query('source');
+        $roadmapStepFilter = trim((string) $request->query('roadmap_step_id', ''));
+
+        $roadmapSteps = self::getUserRoadmapSteps($userId);
+        $roadmapStepMap = collect($roadmapSteps)->keyBy('id');
+
+        $roadmapLinks = RoadmapStepAssessment::where('user_id', $userId)->get();
+        $linksByExam = $roadmapLinks->groupBy('assessment_id');
 
         $examsQuery = Assessment::with(['category', 'details'])
             ->withCount('details');
@@ -65,6 +103,14 @@ class AssessmentController extends Controller
             $examsQuery->where('source', $sourceFilter);
         }
 
+        if ($roadmapStepFilter !== '') {
+            $examIdsInStep = $roadmapLinks
+                ->where('roadmap_step_id', $roadmapStepFilter)
+                ->pluck('assessment_id')
+                ->all();
+            $examsQuery->whereIn('id', $examIdsInStep ?: [-1]);
+        }
+
         $allExams = $examsQuery->orderByDesc('created_at')->get();
 
         // Gắn thống kê lượt thi của user hiện tại cho từng đề
@@ -83,12 +129,27 @@ class AssessmentController extends Controller
             $exam->user_best_percent = $completed->max('percentage');
             $exam->user_latest_attempt = $completed->first();
             $exam->user_in_progress = $inProgress;
+            $examDurationSecs = (int) $completed->sum('duration_seconds');
+            $exam->user_total_duration_formatted = UserAssessment::formatSeconds($examDurationSecs);
 
             // Tóm tắt các loại câu hỏi trong đề
             $exam->question_type_counts = $exam->details
                 ->groupBy('question_type')
                 ->map(fn ($g) => $g->count())
                 ->toArray();
+
+            // Các chặng lộ trình đang gắn với đề này
+            $exam->linked_roadmap_steps = $linksByExam->get($exam->id, collect())
+                ->map(function ($lnk) use ($roadmapStepMap) {
+                    $meta = $roadmapStepMap->get($lnk->roadmap_step_id);
+                    return [
+                        'id' => $lnk->roadmap_step_id,
+                        'title' => $meta['title'] ?? $lnk->roadmap_step_id,
+                        'icon' => $meta['icon'] ?? '📌',
+                    ];
+                })
+                ->values()
+                ->all();
         }
 
         // Thống kê tổng quan
@@ -102,6 +163,11 @@ class AssessmentController extends Controller
             ? round((float) $completedUserAttempts->avg('percentage'), 1)
             : 0;
         $passedAttemptsCount = $completedUserAttempts->where('is_passed', true)->count();
+        $totalStudySeconds = (int) $completedUserAttempts->sum('duration_seconds');
+        $totalStudyDurationFormatted = UserAssessment::formatSeconds($totalStudySeconds);
+        $avgAttemptDurationFormatted = $totalAttemptsCount > 0
+            ? UserAssessment::formatSeconds((int) round($totalStudySeconds / $totalAttemptsCount))
+            : '00p 00s';
 
         // Giữ lại thống kê buổi đánh giá theo khung giờ (tương thích dữ liệu cũ)
         $upcomingCount = Assessment::whereNotNull('start_time')->where('start_time', '>', $now)->count();
@@ -136,11 +202,15 @@ class AssessmentController extends Controller
             'search',
             'categoryId',
             'sourceFilter',
+            'roadmapStepFilter',
+            'roadmapSteps',
             'totalExamsCount',
             'excelExamsCount',
             'totalAttemptsCount',
             'avgUserPercent',
             'passedAttemptsCount',
+            'totalStudyDurationFormatted',
+            'avgAttemptDurationFormatted',
             'upcomingCount',
             'ongoingCount',
             'finishedCount',
@@ -248,8 +318,9 @@ class AssessmentController extends Controller
     {
         $categories = QuestionCategory::orderBy('sort_order')->orderBy('name')->get();
         $questionTypes = AssessmentDetail::QUESTION_TYPES;
+        $roadmapSteps = self::getUserRoadmapSteps($this->currentUserId());
 
-        return view('assessments.import', compact('categories', 'questionTypes'));
+        return view('assessments.import', compact('categories', 'questionTypes', 'roadmapSteps'));
     }
 
     public function importPreview(Request $request, AssessmentExcelService $excelService, AssessmentDocumentService $docService)
@@ -299,6 +370,7 @@ class AssessmentController extends Controller
             'allow_retake' => $request->boolean('allow_retake', true),
             'original_filename' => $file->getClientOriginalName(),
             'source_type' => $sourceType,
+            'roadmap_step_id' => trim((string) $request->input('roadmap_step_id', '')) ?: null,
         ];
 
         $previewToken = Str::uuid()->toString();
@@ -421,6 +493,15 @@ class AssessmentController extends Controller
                     'skill' => $catName ?: 'general',
                     'point' => (float) ($q['point'] ?? 1),
                     'sort_order' => $idx + 1,
+                ]);
+            }
+
+            // Tự động gắn đề thi vào chặng lộ trình nếu người dùng đã chọn lúc Import
+            if (!empty($meta['roadmap_step_id'])) {
+                RoadmapStepAssessment::firstOrCreate([
+                    'user_id' => $this->currentUserId(),
+                    'roadmap_step_id' => $meta['roadmap_step_id'],
+                    'assessment_id' => $assessment->id,
                 ]);
             }
 
@@ -1118,12 +1199,17 @@ class AssessmentController extends Controller
             $item->detail = $detailsMap->get($item->assessment_detail_id);
         }
 
+        $totalSecs = (int) $attempts->sum('duration_seconds');
+        $avgSecs = $attempts->count() > 0 ? (int) round($totalSecs / $attempts->count()) : 0;
+
         $stats = [
             'total_attempts' => $attempts->count(),
             'best_percent' => $attempts->count() > 0 ? round((float) $attempts->max('percentage'), 1) : 0,
             'avg_percent' => $attempts->count() > 0 ? round((float) $attempts->avg('percentage'), 1) : 0,
             'latest_percent' => $attempts->count() > 0 ? round((float) $attempts->last()->percentage, 1) : 0,
             'passed_count' => $attempts->where('is_passed', true)->count(),
+            'total_duration_formatted' => UserAssessment::formatSeconds($totalSecs),
+            'avg_duration_formatted' => UserAssessment::formatSeconds($avgSecs),
         ];
 
         return view('assessments.history', compact('assessment', 'attempts', 'attemptsDesc', 'mostMissed', 'stats'));
@@ -1145,12 +1231,17 @@ class AssessmentController extends Controller
         $attempts = $query->orderByDesc('finished_at')->orderByDesc('id')->get();
         $exams = Assessment::orderBy('title')->get(['id', 'title']);
 
+        $totalSecs = (int) $attempts->sum('duration_seconds');
+        $avgSecs = $attempts->count() > 0 ? (int) round($totalSecs / $attempts->count()) : 0;
+
         $stats = [
             'total_attempts' => $attempts->count(),
             'unique_exams' => $attempts->pluck('assessment_id')->unique()->count(),
             'avg_percent' => $attempts->count() > 0 ? round((float) $attempts->avg('percentage'), 1) : 0,
             'best_percent' => $attempts->count() > 0 ? round((float) $attempts->max('percentage'), 1) : 0,
             'passed_count' => $attempts->where('is_passed', true)->count(),
+            'total_duration_formatted' => UserAssessment::formatSeconds($totalSecs),
+            'avg_duration_formatted' => UserAssessment::formatSeconds($avgSecs),
         ];
 
         return view('assessments.all-history', compact('attempts', 'exams', 'assessmentId', 'stats'));
@@ -1172,5 +1263,51 @@ class AssessmentController extends Controller
             ->setPaper('a4', 'portrait');
 
         return $pdf->download('ket-qua-bai-thi-' . $assessment->id . '.pdf');
+    }
+
+    // =========================================================================
+    // 9. LIÊN KẾT ĐỀ THI VỚI LỘ TRÌNH HỌC (/roadmap <-> /assessments)
+    // =========================================================================
+    public function attachToRoadmap(Request $request)
+    {
+        $data = $request->validate([
+            'roadmap_step_id' => 'required|string|max:80',
+            'assessment_id' => 'required|exists:assessments,id',
+        ]);
+
+        $userId = $this->currentUserId();
+
+        RoadmapStepAssessment::firstOrCreate([
+            'user_id' => $userId,
+            'roadmap_step_id' => $data['roadmap_step_id'],
+            'assessment_id' => (int) $data['assessment_id'],
+        ]);
+
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => 'Đã gắn đề thi vào chặng lộ trình.']);
+        }
+
+        return redirect()->back()->with('success', 'Đã gắn đề thi vào chặng lộ trình!');
+    }
+
+    public function detachFromRoadmap(Request $request)
+    {
+        $data = $request->validate([
+            'roadmap_step_id' => 'required|string|max:80',
+            'assessment_id' => 'required|integer',
+        ]);
+
+        $userId = $this->currentUserId();
+
+        RoadmapStepAssessment::where('user_id', $userId)
+            ->where('roadmap_step_id', $data['roadmap_step_id'])
+            ->where('assessment_id', (int) $data['assessment_id'])
+            ->delete();
+
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => 'Đã gỡ đề thi khỏi chặng lộ trình.']);
+        }
+
+        return redirect()->back()->with('success', 'Đã gỡ đề thi khỏi chặng lộ trình.');
     }
 }

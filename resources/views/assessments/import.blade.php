@@ -75,6 +75,19 @@
             </div>
 
             <div class="mb-3">
+              <label class="form-label fw-semibold">Gắn vào chặng lộ trình học (tùy chọn)</label>
+              <select name="roadmap_step_id" class="form-select">
+                <option value="">-- Không gắn lộ trình --</option>
+                @foreach($roadmapSteps as $rStep)
+                  <option value="{{ $rStep['id'] }}" {{ (string) old('roadmap_step_id') === (string) $rStep['id'] ? 'selected' : '' }}>
+                    {{ $rStep['icon'] }} {{ $rStep['title'] }}
+                  </option>
+                @endforeach
+              </select>
+              <div class="form-text">Đề thi sau khi lưu sẽ hiển thị trực tiếp trong chặng lộ trình bạn chọn tại <code>/roadmap</code>.</div>
+            </div>
+
+            <div class="mb-3">
               <label class="form-label fw-semibold">Mô tả ngắn</label>
               <textarea name="description" rows="2" class="form-control" placeholder="Mục tiêu, phạm vi kiến thức của đề thi...">{{ old('description') }}</textarea>
             </div>

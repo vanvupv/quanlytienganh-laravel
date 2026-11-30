@@ -1368,12 +1368,13 @@
                 <thead>
                     <tr>
                         <th style="width:44px">STT</th>
-                        <th style="text-align:left; min-width:260px;">DANH SÁCH CẤU TRÚC / KIẾN THỨC</th>
-                        <th style="width:100px">SỐ TRANG DỰ KIẾN</th>
-                        <th style="width:170px">TÀI LIỆU</th>
-                        <th style="width:110px">THỜI GIAN ƯỚC TÍNH</th>
-                        <th style="width:170px">TRẠNG THÁI</th>
-                        <th style="width:140px">GHI CHÚ</th>
+                        <th style="text-align:left; min-width:240px;">DANH SÁCH CẤU TRÚC / KIẾN THỨC</th>
+                        <th style="width:90px">SỐ TRANG DỰ KIẾN</th>
+                        <th style="width:150px">TÀI LIỆU</th>
+                        <th style="width:95px">THỜI GIAN ƯỚC TÍNH</th>
+                        <th style="text-align:left; min-width:240px;">ĐỀ THI ĐI KÈM</th>
+                        <th style="width:160px">TRẠNG THÁI</th>
+                        <th style="width:130px">GHI CHÚ</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -1396,6 +1397,79 @@
                         <td>{{ $step['pages'] ?? '—' }}</td>
                         <td style="font-size: 12px;">{{ $step['material'] ?? '—' }}</td>
                         <td><strong>{{ $step['estimated_time'] ?? '—' }}</strong></td>
+                        <td style="text-align:left; vertical-align:top; padding:10px;">
+                            @php
+                                $linkedExams = $stepAssessmentsMap[$stepId] ?? [];
+                                $linkedIds = array_column($linkedExams, 'assessment_id');
+                                $passedExamsCount = count(array_filter($linkedExams, fn($e) => $e['is_passed']));
+                            @endphp
+
+                            @if(count($linkedExams) > 0)
+                                <div style="font-size:11px; color:#475569; margin-bottom:6px; font-weight:600;">
+                                    Tiến độ đề thi: <span style="color:{{ $passedExamsCount === count($linkedExams) ? '#16a34a' : '#2563eb' }};">{{ $passedExamsCount }}/{{ count($linkedExams) }} đạt</span>
+                                </div>
+                                <div style="display:flex; flex-direction:column; gap:6px; margin-bottom:8px;">
+                                    @foreach($linkedExams as $ex)
+                                        <div style="background:#f8fafc; border:1px solid {{ $ex['is_passed'] ? '#bbf7d0' : '#e2e8f0' }}; border-radius:8px; padding:6px 8px; font-size:12px;">
+                                            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
+                                                <a href="{{ route('assessments.do', ['id' => $ex['assessment_id'], 'retake' => 1]) }}"
+                                                   style="font-weight:600; color:#1e293b; text-decoration:none; line-height:1.3;"
+                                                   title="Bấm để làm bài thi này">
+                                                    📝 {{ \Illuminate\Support\Str::limit($ex['title'], 36) }}
+                                                </a>
+                                                <form action="{{ route('assessments.roadmap.detach') }}" method="POST" style="margin:0;">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <input type="hidden" name="roadmap_step_id" value="{{ $stepId }}">
+                                                    <input type="hidden" name="assessment_id" value="{{ $ex['assessment_id'] }}">
+                                                    <button type="submit" title="Gỡ khỏi chặng"
+                                                            style="border:none; background:transparent; color:#94a3b8; cursor:pointer; font-size:13px; padding:0 2px; line-height:1;">×</button>
+                                                </form>
+                                            </div>
+                                            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:4px; font-size:11px;">
+                                                @if($ex['attempt_count'] > 0)
+                                                    <span style="padding:1px 6px; border-radius:999px; font-weight:600; background:{{ $ex['is_passed'] ? '#dcfce7' : '#fee2e2' }}; color:{{ $ex['is_passed'] ? '#15803d' : '#b91c1c' }};">
+                                                        {{ $ex['is_passed'] ? '✓ Đạt' : '✕ Chưa đạt' }} {{ $ex['best_percent'] }}% ({{ $ex['attempt_count'] }} lần)
+                                                    </span>
+                                                @else
+                                                    <span style="padding:1px 6px; border-radius:999px; background:#f1f5f9; color:#64748b;">Chưa thi</span>
+                                                @endif
+                                                <div style="display:flex; gap:6px;">
+                                                    <a href="{{ route('assessments.do', ['id' => $ex['assessment_id'], 'retake' => 1]) }}" style="color:#2563eb; text-decoration:none; font-weight:600;">Làm bài</a>
+                                                    <a href="{{ route('assessments.history.exam', $ex['assessment_id']) }}" style="color:#64748b; text-decoration:none;">Lịch sử</a>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    @endforeach
+                                </div>
+                            @endif
+
+                            {{-- Form gắn nhanh đề thi từ kho /assessments --}}
+                            @php
+                                $availableToAttach = ($allAssessmentsForRoadmap ?? collect())->reject(fn($a) => in_array($a->id, $linkedIds));
+                            @endphp
+                            @if($availableToAttach->isNotEmpty())
+                                <form action="{{ route('assessments.roadmap.attach') }}" method="POST" style="display:flex; gap:4px; align-items:center;">
+                                    @csrf
+                                    <input type="hidden" name="roadmap_step_id" value="{{ $stepId }}">
+                                    <select name="assessment_id" required
+                                            style="flex:1; min-width:0; font-size:11.5px; padding:4px 6px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#334155;">
+                                        <option value="">+ Chọn đề thi gắn vào chặng...</option>
+                                        @foreach($availableToAttach as $avail)
+                                            <option value="{{ $avail->id }}">{{ \Illuminate\Support\Str::limit($avail->title, 34) }} ({{ $avail->details_count }} câu)</option>
+                                        @endforeach
+                                    </select>
+                                    <button type="submit"
+                                            style="border:none; background:#2563eb; color:#fff; font-size:11.5px; font-weight:600; padding:4px 8px; border-radius:6px; cursor:pointer; white-space:nowrap;">
+                                        Gắn
+                                    </button>
+                                </form>
+                            @elseif(count($linkedExams) === 0)
+                                <a href="{{ route('assessments.import.form') }}" style="font-size:11.5px; color:#2563eb; text-decoration:none;">
+                                    + Import đề thi mới
+                                </a>
+                            @endif
+                        </td>
                         <td class="status-cell">
                             <div class="status-radio-group">
                                 <label title="Chưa học">

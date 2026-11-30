@@ -15,29 +15,36 @@
   </div>
 
   {{-- Summary Cards --}}
-  <div class="row g-3 mb-4">
-    <div class="col-md-3 col-6">
-      <div class="card border-0 shadow-sm text-center p-3">
+  <div class="row row-cols-2 row-cols-md-5 g-3 mb-4">
+    <div class="col">
+      <div class="card border-0 shadow-sm text-center p-3 h-100">
         <div class="small text-muted">Tổng lượt thi</div>
         <div class="fs-3 fw-bold text-primary">{{ $stats['total_attempts'] }}</div>
       </div>
     </div>
-    <div class="col-md-3 col-6">
-      <div class="card border-0 shadow-sm text-center p-3">
+    <div class="col">
+      <div class="card border-0 shadow-sm text-center p-3 h-100">
         <div class="small text-muted">Số đề đã thi</div>
         <div class="fs-3 fw-bold text-dark">{{ $stats['unique_exams'] }}</div>
       </div>
     </div>
-    <div class="col-md-3 col-6">
-      <div class="card border-0 shadow-sm text-center p-3">
+    <div class="col">
+      <div class="card border-0 shadow-sm text-center p-3 h-100">
         <div class="small text-muted">Điểm trung bình</div>
         <div class="fs-3 fw-bold text-info">{{ $stats['avg_percent'] }}%</div>
       </div>
     </div>
-    <div class="col-md-3 col-6">
-      <div class="card border-0 shadow-sm text-center p-3">
+    <div class="col">
+      <div class="card border-0 shadow-sm text-center p-3 h-100">
         <div class="small text-muted">Lượt đạt chuẩn</div>
         <div class="fs-3 fw-bold text-success">{{ $stats['passed_count'] }}</div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="card border-0 shadow-sm text-center p-3 h-100">
+        <div class="small text-muted">Tổng thời gian làm</div>
+        <div class="fs-4 fw-bold text-warning mt-1">{{ $stats['total_duration_formatted'] }}</div>
+        <div class="small text-muted">TB: {{ $stats['avg_duration_formatted'] }} / lần</div>
       </div>
     </div>
   </div>

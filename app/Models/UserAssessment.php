@@ -55,13 +55,9 @@ class UserAssessment extends Model
         return $this->hasMany(Result::class, 'user_assessment_id');
     }
 
-    public function getDurationFormattedAttribute(): string
+    public static function formatSeconds(int $secs): string
     {
-        $secs = (int) $this->duration_seconds;
-        if ($secs <= 0 && $this->started_at && $this->finished_at) {
-            $secs = $this->finished_at->diffInSeconds($this->started_at);
-        }
-
+        $secs = max(0, $secs);
         $hours = intdiv($secs, 3600);
         $mins = intdiv($secs % 3600, 60);
         $rem = $secs % 60;
@@ -70,5 +66,15 @@ class UserAssessment extends Model
             return sprintf('%dg %02dp %02ds', $hours, $mins, $rem);
         }
         return sprintf('%02dp %02ds', $mins, $rem);
+    }
+
+    public function getDurationFormattedAttribute(): string
+    {
+        $secs = (int) $this->duration_seconds;
+        if ($secs <= 0 && $this->started_at && $this->finished_at) {
+            $secs = $this->finished_at->diffInSeconds($this->started_at);
+        }
+
+        return self::formatSeconds($secs);
     }
 }

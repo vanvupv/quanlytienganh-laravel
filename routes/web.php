@@ -52,6 +52,8 @@ Route::prefix('assessments/categories')->name('assessments.categories.')->group(
 
 Route::get('/assessments/history', [AssessmentController::class, 'allHistory'])->name('assessments.history.all');
 Route::post('/assessments/attempts/{attemptId}/self-grade', [AssessmentController::class, 'selfGrade'])->name('assessments.attempts.self-grade');
+Route::post('/roadmap/assessments/attach', [AssessmentController::class, 'attachToRoadmap'])->name('assessments.roadmap.attach');
+Route::delete('/roadmap/assessments/detach', [AssessmentController::class, 'detachFromRoadmap'])->name('assessments.roadmap.detach');
 
 // Assessment Resource
 Route::resource('assessments', AssessmentController::class, [

@@ -775,6 +775,48 @@ class ProfileController extends Controller
         ];
         $actualRoadmapStats = $this->computeActualRoadmapStats($actualRoadmapLogs);
 
+        // ─── ĐỀ THI ĐI KÈM TỪNG CHẶNG LỘ TRÌNH ───
+        $allAssessmentsForRoadmap = \App\Models\Assessment::withCount('details')
+            ->orderByDesc('created_at')
+            ->get();
+
+        $userCompletedAttempts = \App\Models\UserAssessment::where('user_id', $user->id)
+            ->where('status', 'completed')
+            ->orderByDesc('attempt_number')
+            ->get()
+            ->groupBy('assessment_id');
+
+        $roadmapStepLinks = \App\Models\RoadmapStepAssessment::with(['assessment' => fn ($q) => $q->withCount('details')])
+            ->where('user_id', $user->id)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get()
+            ->groupBy('roadmap_step_id');
+
+        $stepAssessmentsMap = [];
+        foreach ($roadmapStepLinks as $sId => $links) {
+            $stepAssessmentsMap[$sId] = $links->filter(fn ($l) => $l->assessment !== null)->map(function ($l) use ($userCompletedAttempts) {
+                $exam = $l->assessment;
+                $attempts = $userCompletedAttempts->get($exam->id, collect());
+                $attemptCount = $attempts->count();
+                $bestPct = $attemptCount > 0 ? round((float) $attempts->max('percentage'), 1) : null;
+                $passing = (float) ($exam->passing_score ?: 50);
+                $isPassed = $bestPct !== null && $bestPct >= $passing;
+
+                return [
+                    'assessment_id' => $exam->id,
+                    'title' => $exam->title,
+                    'details_count' => $exam->details_count,
+                    'duration' => $exam->duration,
+                    'passing_score' => $passing,
+                    'attempt_count' => $attemptCount,
+                    'best_percent' => $bestPct,
+                    'is_passed' => $isPassed,
+                    'latest_attempt_id' => $attempts->first()?->id,
+                ];
+            })->values()->all();
+        }
+
         return view('roadmap.index', compact(
             'user',
             'customRoadmap',
@@ -788,7 +830,9 @@ class ProfileController extends Controller
             'phase1StartDate',
             'actualRoadmapLogs',
             'actualRoadmapMeta',
-            'actualRoadmapStats'
+            'actualRoadmapStats',
+            'allAssessmentsForRoadmap',
+            'stepAssessmentsMap'
         ));
     }
 

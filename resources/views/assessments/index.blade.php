@@ -136,12 +136,12 @@
     <div class="col-md-3 col-sm-6">
       <div class="exam-stat-card d-flex align-items-center gap-3">
         <div class="exam-stat-icon bg-warning bg-opacity-10 text-warning">
-          <i class="bi bi-tags"></i>
+          <i class="bi bi-stopwatch"></i>
         </div>
         <div>
-          <div class="text-muted small">Danh mục câu hỏi</div>
-          <div class="fs-4 fw-bold text-dark">{{ $categories->count() }}</div>
-          <div class="small text-muted">Hỗ trợ 7 dạng câu hỏi</div>
+          <div class="text-muted small">Tổng thời gian đã làm</div>
+          <div class="fs-4 fw-bold text-dark">{{ $totalStudyDurationFormatted }}</div>
+          <div class="small text-muted">TB: {{ $avgAttemptDurationFormatted }} / lần</div>
         </div>
       </div>
     </div>
@@ -151,11 +151,11 @@
   <div class="card border-0 shadow-sm mb-4">
     <div class="card-body py-3">
       <form method="GET" action="{{ route('assessments.index') }}" class="row g-2 align-items-end">
-        <div class="col-md-5">
+        <div class="col-md-3">
           <label class="form-label small text-muted mb-1">Tìm kiếm đề thi</label>
           <div class="input-group">
             <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
-            <input type="text" name="q" value="{{ $search }}" class="form-control" placeholder="Nhập tên đề thi, mô tả...">
+            <input type="text" name="q" value="{{ $search }}" class="form-control" placeholder="Tên đề thi, mô tả...">
           </div>
         </div>
         <div class="col-md-3">
@@ -165,6 +165,17 @@
             @foreach($categories as $cat)
               <option value="{{ $cat->id }}" {{ (string) $categoryId === (string) $cat->id ? 'selected' : '' }}>
                 {{ $cat->name }} ({{ $cat->assessments_count }})
+              </option>
+            @endforeach
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small text-muted mb-1">Chặng lộ trình</label>
+          <select name="roadmap_step_id" class="form-select">
+            <option value="">-- Tất cả lộ trình --</option>
+            @foreach($roadmapSteps as $rStep)
+              <option value="{{ $rStep['id'] }}" {{ (string) $roadmapStepFilter === (string) $rStep['id'] ? 'selected' : '' }}>
+                {{ $rStep['icon'] }} {{ \Illuminate\Support\Str::limit($rStep['title'], 28) }}
               </option>
             @endforeach
           </select>
@@ -181,7 +192,7 @@
         </div>
         <div class="col-md-2 d-flex gap-2">
           <button type="submit" class="btn btn-primary flex-fill">Lọc</button>
-          @if($search || $categoryId || $sourceFilter)
+          @if($search || $categoryId || $sourceFilter || $roadmapStepFilter)
             <a href="{{ route('assessments.index') }}" class="btn btn-outline-secondary" title="Xóa bộ lọc">
               <i class="bi bi-x-lg"></i>
             </a>
@@ -278,11 +289,31 @@
                 </div>
               @endif
 
+              {{-- Linked Roadmap Steps --}}
+              @if(!empty($exam->linked_roadmap_steps))
+                <div class="d-flex flex-wrap align-items-center gap-1 mt-2">
+                  @foreach($exam->linked_roadmap_steps as $lStep)
+                    <span class="badge bg-info bg-opacity-10 text-info-emphasis border border-info border-opacity-25 d-inline-flex align-items-center gap-1">
+                      <a href="{{ route('roadmap.index') }}" class="text-decoration-none text-reset">
+                        {{ $lStep['icon'] }} {{ \Illuminate\Support\Str::limit($lStep['title'], 24) }}
+                      </a>
+                      <form action="{{ route('assessments.roadmap.detach') }}" method="POST" class="d-inline m-0">
+                        @csrf
+                        @method('DELETE')
+                        <input type="hidden" name="roadmap_step_id" value="{{ $lStep['id'] }}">
+                        <input type="hidden" name="assessment_id" value="{{ $exam->id }}">
+                        <button type="submit" class="btn btn-link p-0 text-danger text-decoration-none" style="font-size:0.8rem;line-height:1;" title="Gỡ khỏi lộ trình">×</button>
+                      </form>
+                    </span>
+                  @endforeach
+                </div>
+              @endif
+
               {{-- User attempt status --}}
               <div class="mt-3 pt-2 border-top d-flex justify-content-between align-items-center small">
                 @if($exam->user_attempt_count > 0)
                   <span class="text-muted">
-                    Đã thi <strong>{{ $exam->user_attempt_count }}</strong> lần
+                    Đã thi <strong>{{ $exam->user_attempt_count }}</strong> lần • <i class="bi bi-clock"></i> {{ $exam->user_total_duration_formatted }}
                   </span>
                   <span class="fw-bold {{ ($exam->user_best_percent ?? 0) >= ($exam->passing_score ?: 50) ? 'text-success' : 'text-danger' }}">
                     Cao nhất: {{ round((float) $exam->user_best_percent, 1) }}%
@@ -316,6 +347,29 @@
               <a href="{{ route('assessments.history.exam', $exam->id) }}" class="btn btn-sm btn-outline-secondary" title="Lịch sử các lần thi">
                 <i class="bi bi-clock-history"></i>
               </a>
+
+              <div class="dropdown">
+                <button class="btn btn-sm btn-outline-info dropdown-toggle" type="button" data-bs-toggle="dropdown" title="Gắn đề này vào chặng lộ trình">
+                  <i class="bi bi-signpost-split"></i>
+                </button>
+                <div class="dropdown-menu dropdown-menu-end shadow-sm p-2" style="min-width: 240px;">
+                  <div class="small fw-bold text-muted px-2 mb-1">Gắn vào chặng lộ trình:</div>
+                  @foreach($roadmapSteps as $rStep)
+                    <form action="{{ route('assessments.roadmap.attach') }}" method="POST" class="m-0">
+                      @csrf
+                      <input type="hidden" name="roadmap_step_id" value="{{ $rStep['id'] }}">
+                      <input type="hidden" name="assessment_id" value="{{ $exam->id }}">
+                      <button type="submit" class="dropdown-item small py-1">
+                        {{ $rStep['icon'] }} {{ \Illuminate\Support\Str::limit($rStep['title'], 30) }}
+                      </button>
+                    </form>
+                  @endforeach
+                  <div class="dropdown-divider"></div>
+                  <a href="{{ route('roadmap.index') }}" class="dropdown-item small text-primary fw-semibold">
+                    <i class="bi bi-arrow-right-circle me-1"></i>Mở trang Lộ trình
+                  </a>
+                </div>
+              </div>
 
               <div class="dropdown">
                 <button class="btn btn-sm btn-outline-dark dropdown-toggle" type="button" data-bs-toggle="dropdown" title="Xuất file PDF / Word">
