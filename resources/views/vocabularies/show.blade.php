@@ -390,6 +390,39 @@
                   style="border-radius: 999px; font-size: 12px; padding: 4px 11px; background: #eff6ff !important; color: #1d4ed8 !important; border: 1px solid #bfdbfe !important;">
             ⏱️ Dự kiến học: {{ $estimatedStudyMinutes }} phút
           </button>
+
+          <!-- Tag trạng thái vòng lặp Spaced Repetition (SRS) -->
+          @php
+            $headerSrs = $wordSrsProfile['srs'] ?? ['box' => 0, 'is_due' => false, 'days_until_due' => null, 'total_attempts' => 0, 'next_review_date_short' => null];
+            $headerSrsBox = (int) ($headerSrs['box'] ?? 0);
+            $headerSrsDue = (bool) ($headerSrs['is_due'] ?? false);
+          @endphp
+          @if($headerSrsBox > 0 && !$headerSrsDue)
+            <button type="button"
+                    data-bs-toggle="modal"
+                    data-bs-target="#srsFullTimelineModal"
+                    class="btn btn-sm fw-semibold d-inline-flex align-items-center gap-1"
+                    title="Từ này đã vào vòng lặp Spaced Repetition (chưa đến hạn ôn) — hãy ưu tiên ôn các từ chưa vào vòng SRS trước để tránh ôn thừa!"
+                    style="border-radius: 999px; font-size: 12px; padding: 4px 11px; background: #faf5ff !important; color: #7e22ce !important; border: 1px solid #d8b4fe !important;">
+              🧠 Đã vào vòng SRS • Box {{ $headerSrsBox }} ({{ $headerSrs['days_until_due'] }}n nữa)
+            </button>
+          @elseif($headerSrsBox > 0 && $headerSrsDue)
+            <button type="button"
+                    data-bs-toggle="modal"
+                    data-bs-target="#srsFullTimelineModal"
+                    class="btn btn-sm fw-semibold d-inline-flex align-items-center gap-1"
+                    title="Từ này đang trong vòng lặp Spaced Repetition và đã đến hạn ôn lại hôm nay!"
+                    style="border-radius: 999px; font-size: 12px; padding: 4px 11px; background: #fef2f2 !important; color: #dc2626 !important; border: 1px solid #fca5a5 !important;">
+              🔔 Trong vòng SRS • Đến hạn ôn (Box {{ $headerSrsBox }})
+            </button>
+          @else
+            <a href="{{ route('vocabulary.sessions.index') }}"
+               class="btn btn-sm fw-semibold d-inline-flex align-items-center gap-1"
+               title="Từ này chưa vào vòng lặp Spaced Repetition — nên ưu tiên đưa vào phiên ôn!"
+               style="border-radius: 999px; font-size: 12px; padding: 4px 11px; background: #f8fafc !important; color: #64748b !important; border: 1px dashed #94a3b8 !important;">
+              ⚪ Chưa vào vòng SRS
+            </a>
+          @endif
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap">
           <h1 class="fw-bold text-dark mb-0" style="font-size: 30px; letter-spacing: -0.5px;">
@@ -1155,7 +1188,18 @@
                       type="button"
                       role="tab"
                       style="border-radius: 8px; font-size: 11.5px;">
-                🔄 Lịch sử ôn ({{ $totalReviews }})
+                🔄 Ôn ({{ $totalReviews }})
+              </button>
+            </li>
+            <li class="nav-item" role="presentation">
+              <button class="nav-link fw-semibold py-1 px-2"
+                      id="tabSrsHistoryBtn"
+                      data-bs-toggle="tab"
+                      data-bs-target="#tabSrsHistoryPane"
+                      type="button"
+                      role="tab"
+                      style="border-radius: 8px; font-size: 11.5px;">
+                🧠 SRS ({{ $wordSrsProfile['srs']['total_attempts'] ?? 0 }})
               </button>
             </li>
           </ul>
@@ -1255,11 +1299,259 @@
                 @endforelse
               </div>
             </div>
+
+            <!-- Tab 3: Timeline & Spaced Repetition (Ôn theo Phiên GĐ 1) -->
+            @php
+              $srsInfo = $wordSrsProfile['srs'] ?? ['box' => 0, 'box_label' => 'Chưa ôn', 'streak' => 0, 'total_attempts' => 0, 'correct_attempts' => 0, 'accuracy_pct' => 0, 'avg_seconds' => 0, 'is_due' => false, 'next_interval_days' => 1, 'next_review_date_short' => null, 'next_review_text' => 'Chưa bắt đầu'];
+              $srsTimeline = $wordSrsProfile['progression'] ?? [];
+              $srsBox = (int) ($srsInfo['box'] ?? 0);
+              $srsBoxColors = [
+                1 => '#ef4444',
+                2 => '#f97316',
+                3 => '#3b82f6',
+                4 => '#22c55e',
+                5 => '#9333ea',
+              ];
+            @endphp
+            <div class="tab-pane fade" id="tabSrsHistoryPane" role="tabpanel" aria-labelledby="tabSrsHistoryBtn">
+              <!-- Memory Strength 5-Box Meter -->
+              <div class="p-2 px-3 rounded-3 mb-3 border" style="background: linear-gradient(135deg, #faf5ff 0%, #eff6ff 100%); border-color: #ddd6fe !important; font-size: 11.5px;">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <strong style="color: #6d28d9; font-size: 12px;">{{ $srsInfo['box_label'] }}</strong>
+                  <span class="badge rounded-pill" style="background: {{ $srsInfo['is_due'] ? '#fee2e2' : '#dcfce7' }}; color: {{ $srsInfo['is_due'] ? '#b91c1c' : '#166534' }}; font-size: 10px;">
+                    {{ $srsInfo['next_review_text'] }}
+                  </span>
+                </div>
+                <!-- 5-Box Progress Segments -->
+                <div class="d-flex gap-1 my-2" title="Cấp độ ghi nhớ Box 1 (1n) → Box 2 (3n) → Box 3 (7n) → Box 4 (14n) → Box 5 (30n)">
+                  @foreach([1 => '1n', 2 => '3n', 3 => '7n', 4 => '14n', 5 => '30n'] as $bNum => $bCycle)
+                    @php $filled = $srsBox >= $bNum; @endphp
+                    <div class="flex-fill text-center">
+                      <div style="height: 6px; border-radius: 99px; background: {{ $filled ? $srsBoxColors[$bNum] : '#e2e8f0' }};"></div>
+                      <div style="font-size: 9.5px; margin-top: 2px; color: {{ $filled ? '#334155' : '#94a3b8' }}; font-weight: {{ $srsBox === $bNum ? '700' : '500' }};">{{ $bCycle }}</div>
+                    </div>
+                  @endforeach
+                </div>
+                <div class="text-muted d-flex justify-content-between" style="font-size: 11px;">
+                  <span>Đúng: <strong class="text-dark">{{ $srsInfo['correct_attempts'] }}/{{ $srsInfo['total_attempts'] }}</strong> ({{ $srsInfo['accuracy_pct'] }}%)</span>
+                  <span>TB: <strong class="text-dark">{{ $srsInfo['avg_seconds'] > 0 ? $srsInfo['avg_seconds'] . 's' : '—' }}</strong></span>
+                </div>
+              </div>
+
+              <!-- Visual Vertical Spaced-Repetition Timeline -->
+              <div class="overflow-auto pe-1" style="max-height: 330px;">
+                @if(empty($srsTimeline))
+                  <div class="text-muted small italic text-center py-3">
+                    Từ này chưa có mốc ôn Spaced Repetition nào.
+                  </div>
+                @else
+                  <div class="position-relative ps-3 ms-2" style="border-left: 2px solid #cbd5e1;">
+                    @foreach($srsTimeline as $tIdx => $att)
+                      @if($tIdx > 0)
+                        @php
+                          $gapStyle = match ($att['spacing_status'] ?? 'on_track') {
+                              'overdue' => 'background: #fef2f2; color: #b91c1c; border-color: #fca5a5;',
+                              'early' => 'background: #fffbeb; color: #b45309; border-color: #fcd34d;',
+                              default => 'background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe;',
+                          };
+                        @endphp
+                        <!-- Interval Spacing Connector Badge -->
+                        <div class="my-2 position-relative">
+                          <span class="badge rounded-pill border fw-semibold"
+                                style="font-size: 10px; padding: 2px 8px !important; {{ $gapStyle }}">
+                            ⏱ Cách {{ $att['gap_label'] }}
+                          </span>
+                        </div>
+                      @endif
+
+                      @php
+                        $dotColor = $att['is_ok'] ? '#16a34a' : '#dc2626';
+                        $bCol = $srsBoxColors[$att['box_after']] ?? '#64748b';
+                      @endphp
+                      <div class="position-relative mb-2">
+                        <!-- Timeline Node Dot -->
+                        <span class="position-absolute rounded-circle border border-2 border-white shadow-sm"
+                              style="width: 12px; height: 12px; background: {{ $dotColor }}; left: -23px; top: 10px;"></span>
+
+                        <a href="{{ $att['summary_url'] }}" class="d-block p-2 rounded-3 border text-decoration-none"
+                           style="background: #ffffff; border-color: {{ $att['is_ok'] ? '#bbf7d0' : '#fecaca' }} !important; font-size: 11.5px;">
+                          <div class="d-flex justify-content-between align-items-center">
+                            <span class="fw-bold text-dark">L{{ $att['attempt_no'] }} • {{ $att['round_label'] }}</span>
+                            <span class="badge rounded-pill" style="background: {{ $bCol }}18; color: {{ $bCol }}; border: 1px solid {{ $bCol }}55; font-size: 10px;">
+                              {{ $att['is_ok'] ? '✓' : '✗' }} Box {{ $att['box_after'] }}
+                            </span>
+                          </div>
+                          <div class="d-flex justify-content-between text-muted mt-1" style="font-size: 10.5px;">
+                            <span>📅 {{ $att['date_full'] }}</span>
+                            <span>⏱ {{ $att['time_spent_seconds'] }}s</span>
+                          </div>
+                          @if(!empty($att['typed_word']))
+                            <div class="mt-1 font-monospace {{ $att['is_ok'] ? 'text-success' : 'text-danger' }}" style="font-size: 10.5px;">
+                              Gõ: "{{ $att['typed_word'] }}"
+                            </div>
+                          @endif
+                        </a>
+                      </div>
+                    @endforeach
+
+                    <!-- Future Scheduled Spaced-Repetition Node -->
+                    <div class="my-2">
+                      <span class="badge rounded-pill border fw-semibold"
+                            style="font-size: 10px; padding: 2px 8px !important; background: #faf5ff; color: #7e22ce; border-color: #d8b4fe;">
+                        🔮 Lặp lại sau +{{ $srsInfo['next_interval_days'] ?? 1 }} ngày
+                      </span>
+                    </div>
+                    <div class="position-relative pb-1">
+                      <span class="position-absolute rounded-circle bg-white"
+                            style="width: 12px; height: 12px; border: 2px dashed #9333ea; left: -23px; top: 8px;"></span>
+                      <div class="p-2 rounded-3" style="background: #faf5ff; border: 1px dashed #c084fc; font-size: 11px;">
+                        <div class="fw-bold" style="color: #7e22ce;">
+                          L{{ count($srsTimeline) + 1 }} • Dự kiến {{ $srsInfo['next_review_date_short'] ?? 'Hôm nay' }}
+                        </div>
+                        <div class="text-muted" style="font-size: 10.5px;">
+                          {{ $srsInfo['is_due'] ? '🔴 Đã đến hạn ôn ngay hôm nay' : 'Mục tiêu lên Box ' . min(5, $srsBox + 1) . ' (' . $srsInfo['next_review_text'] . ')' }}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                @endif
+              </div>
+
+              <div class="mt-2 d-flex flex-column gap-1">
+                @if(!empty($srsTimeline))
+                  <button type="button" class="btn btn-sm fw-semibold w-100"
+                          data-bs-toggle="modal" data-bs-target="#srsFullTimelineModal"
+                          style="border-radius: 8px; padding: 5px 10px !important; font-size: 11.5px; background: #faf5ff !important; color: #7e22ce !important; border: 1px solid #d8b4fe !important;">
+                    📈 Xem Biểu đồ & Timeline ngang
+                  </button>
+                @endif
+                <a href="{{ route('vocabulary.sessions.master-review', ['q' => $activeWord->word]) }}"
+                   class="text-center small fw-semibold text-decoration-none mt-1" style="color: #2563eb; font-size: 11.5px;">
+                  🧠 Mở trong Bảng Tổng Ôn (SRS) →
+                </a>
+              </div>
+            </div>
           </div>
         </div>
       </aside>
     </div>
   </div>
+
+  <!-- Modal: Biểu đồ Đường cong & Timeline Spaced Repetition ngang cho từ này -->
+  @if(!empty($srsTimeline))
+    <div class="modal fade" id="srsFullTimelineModal" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg" style="border-radius: 18px; overflow: hidden;">
+          <div class="modal-header border-bottom px-4 py-3" style="background: #f8fafc;">
+            <div>
+              <h5 class="modal-title fw-bold text-dark mb-0" style="font-size: 17px;">
+                📈 Timeline & Đường cong Spaced Repetition: "{{ $activeWord->word }}"
+              </h5>
+              <div class="small text-muted">
+                Chu kỳ giãn cách trí nhớ chuẩn: <strong>1 ngày → 3 ngày → 7 ngày → 14 ngày → 30 ngày</strong>
+              </div>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body p-4">
+            @php
+              $ptCount = count($srsTimeline) + 1;
+              $svgW = max(560, $ptCount * 135);
+              $svgH = 195;
+              $padX = 55;
+              $stepX = $ptCount > 1 ? ($svgW - $padX * 2) / ($ptCount - 1) : 0;
+              $boxY = fn ($b) => 155 - (($b - 1) * 28);
+            @endphp
+            <div class="p-3 rounded-4 border mb-4 overflow-auto" style="background: #ffffff;">
+              <svg width="{{ $svgW }}" height="{{ $svgH }}" viewBox="0 0 {{ $svgW }} {{ $svgH }}" style="display: block; margin: 0 auto;">
+                @foreach([1, 2, 3, 4, 5] as $gBox)
+                  @php $gy = $boxY($gBox); @endphp
+                  <line x1="36" y1="{{ $gy }}" x2="{{ $svgW - 20 }}" y2="{{ $gy }}" stroke="#e2e8f0" stroke-dasharray="4 4" />
+                  <text x="6" y="{{ $gy + 4 }}" font-size="10" fill="#94a3b8" font-weight="600">B{{ $gBox }}</text>
+                @endforeach
+
+                @for($i = 0; $i < count($srsTimeline); $i++)
+                  @php
+                    $x1 = $padX + ($i * $stepX);
+                    $y1 = $boxY($srsTimeline[$i]['box_after']);
+                    $isLast = ($i === count($srsTimeline) - 1);
+                    $x2 = $padX + (($i + 1) * $stepX);
+                    $y2 = $isLast ? $boxY(min(5, $srsBox + 1)) : $boxY($srsTimeline[$i + 1]['box_after']);
+                    $midX = ($x1 + $x2) / 2;
+                    $midY = ($y1 + $y2) / 2;
+                    $lbl = $isLast ? ('+' . ($srsInfo['next_interval_days'] ?? 1) . ' ngày') : $srsTimeline[$i + 1]['gap_label'];
+                  @endphp
+                  <line x1="{{ $x1 }}" y1="{{ $y1 }}" x2="{{ $x2 }}" y2="{{ $y2 }}"
+                        stroke="{{ $isLast ? '#a855f7' : '#2563eb' }}"
+                        stroke-width="2.5"
+                        {{ $isLast ? 'stroke-dasharray="6 4"' : '' }} />
+                  <rect x="{{ $midX - 30 }}" y="{{ $midY - 12 }}" width="60" height="18" rx="9"
+                        fill="{{ $isLast ? '#faf5ff' : '#eff6ff' }}" stroke="{{ $isLast ? '#c084fc' : '#93c5fd' }}" />
+                  <text x="{{ $midX }}" y="{{ $midY + 1 }}" text-anchor="middle" font-size="9.5" font-weight="700"
+                        fill="{{ $isLast ? '#7e22ce' : '#1d4ed8' }}">{{ $lbl }}</text>
+                @endfor
+
+                @foreach($srsTimeline as $i => $att)
+                  @php
+                    $cx = $padX + ($i * $stepX);
+                    $cy = $boxY($att['box_after']);
+                    $col = $att['is_ok'] ? '#16a34a' : '#dc2626';
+                  @endphp
+                  <circle cx="{{ $cx }}" cy="{{ $cy }}" r="9" fill="{{ $col }}" stroke="#ffffff" stroke-width="2.5" />
+                  <text x="{{ $cx }}" y="{{ $cy + 3.5 }}" text-anchor="middle" font-size="9" font-weight="700" fill="#ffffff">{{ $att['is_ok'] ? '✓' : '✗' }}</text>
+                  <text x="{{ $cx }}" y="180" text-anchor="middle" font-size="10.5" font-weight="700" fill="#334155">L{{ $att['attempt_no'] }} ({{ $att['date_short'] }})</text>
+                @endforeach
+
+                @php
+                  $fx = $padX + (count($srsTimeline) * $stepX);
+                  $fy = $boxY(min(5, $srsBox + 1));
+                @endphp
+                <circle cx="{{ $fx }}" cy="{{ $fy }}" r="9" fill="#faf5ff" stroke="#9333ea" stroke-width="2.5" stroke-dasharray="3 2" />
+                <text x="{{ $fx }}" y="{{ $fy + 3.5 }}" text-anchor="middle" font-size="9" font-weight="700" fill="#7e22ce">?</text>
+                <text x="{{ $fx }}" y="180" text-anchor="middle" font-size="10.5" font-weight="700" fill="#7e22ce">Dự kiến ({{ $srsInfo['next_review_date_short'] ?? 'Nay' }})</text>
+              </svg>
+            </div>
+
+            <div class="table-responsive">
+              <table class="table table-sm table-hover align-middle mb-0" style="font-size: 12.5px;">
+                <thead>
+                  <tr>
+                    <th class="text-center">Lần</th>
+                    <th>Thời điểm & Phiên</th>
+                    <th class="text-center">Khoảng cách lặp lại</th>
+                    <th>Từ đã gõ</th>
+                    <th class="text-center">Tốc độ</th>
+                    <th class="text-center">Kết quả & Box</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @foreach($srsTimeline as $att)
+                    <tr>
+                      <td class="text-center fw-bold">L{{ $att['attempt_no'] }}</td>
+                      <td>
+                        <div class="fw-semibold text-dark">{{ $att['date_full'] }}</div>
+                        <a href="{{ $att['summary_url'] }}" class="small text-decoration-none">{{ $att['session_title'] }}</a>
+                      </td>
+                      <td class="text-center">
+                        <span class="badge rounded-pill" style="background: #eff6ff; color: #1d4ed8;">{{ $att['gap_label'] }}</span>
+                      </td>
+                      <td class="font-monospace {{ $att['is_ok'] ? 'text-success' : 'text-danger' }}">{{ $att['typed_word'] ?: '—' }}</td>
+                      <td class="text-center font-monospace">{{ $att['time_spent_seconds'] }}s</td>
+                      <td class="text-center">
+                        <span class="badge" style="background: {{ $att['is_ok'] ? '#dcfce7' : '#fee2e2' }}; color: {{ $att['is_ok'] ? '#166534' : '#991b1b' }};">
+                          {{ $att['is_ok'] ? '✅ Đúng' : '❌ Sai' }} • Box {{ $att['box_after'] }}
+                        </span>
+                      </td>
+                    </tr>
+                  @endforeach
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  @endif
 
   <!-- Modal: Kho âm thanh & Thêm âm thanh phát âm -->
   @php

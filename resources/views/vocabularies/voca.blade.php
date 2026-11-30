@@ -24,11 +24,33 @@
       border-collapse: separate !important;
       border-spacing: 0 !important;
     }
+    .vocab-table-scroll-wrap th.sticky-stt-col,
+    .vocab-table-scroll-wrap td.sticky-stt-col {
+      position: -webkit-sticky !important;
+      position: sticky !important;
+      left: 0 !important;
+      width: 58px;
+      min-width: 58px;
+      max-width: 58px;
+      z-index: 5 !important;
+      background-color: #ffffff !important;
+      background: #ffffff !important;
+      border-right: 1px solid #e2e8f0 !important;
+    }
+    .vocab-table-scroll-wrap thead th.sticky-stt-col {
+      z-index: 6 !important;
+      background-color: #f8fafc !important;
+      background: #f8fafc !important;
+    }
+    .vocab-table-scroll-wrap tbody tr:hover td.sticky-stt-col {
+      background-color: #f1f5f9 !important;
+      background: #f1f5f9 !important;
+    }
     .vocab-table-scroll-wrap th.sticky-word-col,
     .vocab-table-scroll-wrap td.sticky-word-col {
       position: -webkit-sticky !important;
       position: sticky !important;
-      left: 0 !important;
+      left: 58px !important;
       z-index: 5 !important;
       background-color: #ffffff !important;
       background: #ffffff !important;
@@ -498,78 +520,102 @@
           <div class="section__tuvung">
 
             <!-- Header + Filter Toolbar for "Từ vựng của tôi" -->
+            @php
+              $af = $activeFilters ?? [];
+              $hasServerFilter = !empty($af['q']) || !empty($af['frequency']) || !empty($af['status']) || !empty($af['pos']) || !empty($af['topic']) || !empty($af['ref']) || !empty($af['level']);
+              $levelNameMap = [
+                'tacb' => 'TACB',
+                'toeic' => 'TOEIC',
+                'ielts' => 'IELTS',
+                'specialized' => 'TA Chuyên ngành',
+                'other' => 'Khác / Chưa phân loại',
+              ];
+            @endphp
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-              <div class="d-flex align-items-center gap-2">
+              <div class="d-flex align-items-center gap-2 flex-wrap">
                 <h3 class="mb-0 fw-bold text-dark" style="font-size: 19px;">
                   📘 Danh sách từ vựng của tôi
                 </h3>
                 <span id="myVocabCountBadge" class="badge rounded-pill"
                       style="background: #eff6ff; color: #1d4ed8; font-size: 12px; padding: 6px 12px;">
-                  Hiển thị {{ $myWords->count() }} / {{ $myWords->count() }} từ
+                  @if($myWords->total() > 0)
+                    Hiển thị {{ number_format($myWords->firstItem()) }}–{{ number_format($myWords->lastItem()) }} / {{ number_format($myWords->total()) }} từ
+                  @else
+                    Hiển thị 0 / {{ number_format($myVocabStats['totalLearned'] ?? 0) }} từ
+                  @endif
                 </span>
-                <span id="activeLevelBadge" class="badge rounded-pill d-none align-items-center gap-1"
-                      style="background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; font-size: 12px; padding: 5px 10px;">
-                  <span id="activeLevelBadgeText"></span>
-                  <button type="button" id="clearActiveLevelBadgeBtn" class="btn-close ms-1" style="font-size: 9px;" aria-label="Bỏ lọc mức độ"></button>
-                </span>
+                @if(!empty($af['level']))
+                  <span id="activeLevelBadge" class="badge rounded-pill d-inline-flex align-items-center gap-1"
+                        style="background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; font-size: 12px; padding: 5px 10px;">
+                    <span>Mức độ: {{ $levelNameMap[$af['level']] ?? $af['level'] }}</span>
+                    <button type="button" id="clearActiveLevelBadgeBtn" class="btn-close ms-1" style="font-size: 9px;" aria-label="Bỏ lọc mức độ"></button>
+                  </span>
+                @endif
               </div>
-              <button type="button" id="resetMyVocabFilters" class="btn btn-sm btn-outline-secondary d-none" style="border-radius: 8px; font-size: 12.5px;">
-                ✕ Xóa bộ lọc
-              </button>
+              @if($hasServerFilter)
+                <a href="{{ route('vocabulary.index') }}" class="btn btn-sm btn-outline-secondary" style="border-radius: 8px; font-size: 12.5px;">
+                  ✕ Xóa bộ lọc
+                </a>
+              @endif
             </div>
 
-            <!-- Search & Filters -->
-            <div class="p-3 rounded-3 mb-3" style="background: #f8fafc; border: 1px solid #e2e8f0;">
+            <!-- Search & Filters (Server-side GET Form) -->
+            <form id="myVocabFilterForm" action="{{ route('vocabulary.index') }}" method="GET" class="p-3 rounded-3 mb-3" style="background: #f8fafc; border: 1px solid #e2e8f0;">
+              <input type="hidden" name="level" id="myVocabLevelHidden" value="{{ $af['level'] ?? '' }}">
+              <input type="hidden" name="per_page" id="myVocabPerPageHidden" value="{{ $af['per_page'] ?? 50 }}">
               <div class="row g-2 align-items-center">
                 <div class="col-12 col-md-3">
-                  <input type="text" id="myVocabSearch" class="form-control form-control-sm"
-                         placeholder="🔍 Tìm theo từ, phiên âm, nghĩa, ví dụ..."
-                         style="border-radius: 8px; padding: 8px 12px; font-size: 13.5px; border-color: #cbd5e1;">
+                  <div class="input-group input-group-sm">
+                    <input type="text" name="q" id="myVocabSearch" value="{{ $af['q'] ?? '' }}" class="form-control form-control-sm"
+                           placeholder="🔍 Tìm từ, nghĩa, ví dụ..."
+                           style="border-radius: 8px 0 0 8px; padding: 8px 10px; font-size: 13px; border-color: #cbd5e1;">
+                    <button type="submit" class="btn btn-primary btn-sm px-3 fw-semibold" style="border-radius: 0 8px 8px 0;">Tìm</button>
+                  </div>
                 </div>
                 <div class="col-6 col-md-2">
-                  <select id="myVocabFrequencyFilter" class="form-select form-select-sm" style="border-radius: 8px; padding: 8px 10px; font-size: 13px; border-color: #cbd5e1;">
+                  <select name="frequency" id="myVocabFrequencyFilter" class="form-select form-select-sm vocab-auto-submit" style="border-radius: 8px; padding: 8px 10px; font-size: 13px; border-color: #cbd5e1;">
                     <option value="">Tất cả độ thông dụng</option>
-                    <option value="very_common">🔥 Rất thông dụng</option>
-                    <option value="common">⭐ Thông dụng</option>
-                    <option value="specialized">📌 Chuyên ngành / TB</option>
-                    <option value="rare">👁️ Ít gặp / Chỉ cần biết</option>
-                    <option value="unset">— Chưa phân loại</option>
+                    <option value="very_common" {{ ($af['frequency'] ?? '') === 'very_common' ? 'selected' : '' }}>🔥 Rất thông dụng</option>
+                    <option value="common" {{ ($af['frequency'] ?? '') === 'common' ? 'selected' : '' }}>⭐ Thông dụng</option>
+                    <option value="specialized" {{ ($af['frequency'] ?? '') === 'specialized' ? 'selected' : '' }}>📌 Chuyên ngành / TB</option>
+                    <option value="rare" {{ ($af['frequency'] ?? '') === 'rare' ? 'selected' : '' }}>👁️ Ít gặp / Chỉ cần biết</option>
+                    <option value="unset" {{ ($af['frequency'] ?? '') === 'unset' ? 'selected' : '' }}>— Chưa phân loại</option>
                   </select>
                 </div>
                 <div class="col-6 col-md-2">
-                  <select id="myVocabStatusFilter" class="form-select form-select-sm" style="border-radius: 8px; padding: 8px 10px; font-size: 13px; border-color: #cbd5e1;">
+                  <select name="status" id="myVocabStatusFilter" class="form-select form-select-sm vocab-auto-submit" style="border-radius: 8px; padding: 8px 10px; font-size: 13px; border-color: #cbd5e1;">
                     <option value="">Tất cả trạng thái</option>
-                    <option value="mastered">✅ Đã thành thạo</option>
-                    <option value="failed">⚠️ Chưa đạt</option>
-                    <option value="unreviewed">⏳ Chưa ôn tập</option>
+                    <option value="mastered" {{ ($af['status'] ?? '') === 'mastered' ? 'selected' : '' }}>✅ Đã thành thạo</option>
+                    <option value="failed" {{ ($af['status'] ?? '') === 'failed' ? 'selected' : '' }}>⚠️ Chưa đạt</option>
+                    <option value="unreviewed" {{ ($af['status'] ?? '') === 'unreviewed' ? 'selected' : '' }}>⏳ Chưa ôn tập</option>
                   </select>
                 </div>
                 <div class="col-4 col-md-1">
-                  <select id="myVocabPosFilter" class="form-select form-select-sm" style="border-radius: 8px; padding: 8px 8px; font-size: 13px; border-color: #cbd5e1;" title="Lọc theo loại từ">
+                  <select name="pos" id="myVocabPosFilter" class="form-select form-select-sm vocab-auto-submit" style="border-radius: 8px; padding: 8px 8px; font-size: 13px; border-color: #cbd5e1;" title="Lọc theo loại từ">
                     <option value="">Loại từ</option>
                     @foreach($filterOptions['partsOfSpeech'] as $pos)
-                      <option value="{{ mb_strtolower($pos) }}">{{ $pos }}</option>
+                      <option value="{{ $pos }}" {{ ($af['pos'] ?? '') === $pos ? 'selected' : '' }}>{{ $pos }}</option>
                     @endforeach
                   </select>
                 </div>
                 <div class="col-4 col-md-2">
-                  <select id="myVocabTopicFilter" class="form-select form-select-sm" style="border-radius: 8px; padding: 8px 10px; font-size: 13px; border-color: #cbd5e1;">
+                  <select name="topic" id="myVocabTopicFilter" class="form-select form-select-sm vocab-auto-submit" style="border-radius: 8px; padding: 8px 10px; font-size: 13px; border-color: #cbd5e1;">
                     <option value="">Tất cả chủ đề</option>
                     @foreach($filterOptions['topics'] as $topic)
-                      <option value="{{ mb_strtolower($topic) }}">{{ $topic }}</option>
+                      <option value="{{ $topic }}" {{ ($af['topic'] ?? '') === $topic ? 'selected' : '' }}>{{ $topic }}</option>
                     @endforeach
                   </select>
                 </div>
                 <div class="col-4 col-md-2">
-                  <select id="myVocabRefFilter" class="form-select form-select-sm" style="border-radius: 8px; padding: 8px 10px; font-size: 13px; border-color: #cbd5e1;">
+                  <select name="ref" id="myVocabRefFilter" class="form-select form-select-sm vocab-auto-submit" style="border-radius: 8px; padding: 8px 10px; font-size: 13px; border-color: #cbd5e1;">
                     <option value="">Tất cả tài liệu</option>
                     @foreach($filterOptions['references'] as $ref)
-                      <option value="{{ mb_strtolower($ref) }}">{{ $ref }}</option>
+                      <option value="{{ $ref }}" {{ ($af['ref'] ?? '') === $ref ? 'selected' : '' }}>{{ $ref }}</option>
                     @endforeach
                   </select>
                 </div>
               </div>
-            </div>
+            </form>
 
             <!-- Bảng Từ vựng của tôi -->
             @if($myWords->isEmpty())
@@ -585,6 +631,7 @@
                 <table class="table vocab-table table-hover align-middle">
                   <thead class="table-light text-secondary" style="font-size: 13px;">
                     <tr>
+                      <th class="text-center sticky-stt-col" style="width: 58px; min-width: 58px; max-width: 58px;">STT<br><small class="text-muted">#</small></th>
                       <th class="ps-3 sticky-word-col" style="min-width: 150px;">Word<br><small class="text-muted">Từ</small></th>
                       <th style="min-width: 105px;">UK Phonetic<br><small class="text-muted">Phiên âm Anh</small></th>
                       <th style="min-width: 105px;">US Phonetic<br><small class="text-muted">Phiên âm Mỹ</small></th>
@@ -623,6 +670,7 @@
                   <tbody id="myVocabTableBody">
                     @foreach($myWords as $w)
                       @php
+                        $rowStt = ($myWords->firstItem() ?? 1) + $loop->index;
                         $props = $w->properties;
                         $latestReview = $w->reviews->first();
 
@@ -679,6 +727,7 @@
                               data-levels="{{ implode('|', $w->vocab_levels ?? []) }}"
                               onclick="window.location.href='{{ $detailUrl }}'"
                               style="cursor: pointer; transition: all 0.2s;">
+                            <td class="text-center text-muted fw-semibold font-monospace sticky-stt-col" style="font-size: 12.5px;">{{ number_format($rowStt) }}</td>
                             <td class="ps-2 fw-bold text-primary sticky-word-col" style="font-size: 15px;">
                               <div class="d-flex align-items-center gap-2">
                                 @if($props->count() > 1)
@@ -702,6 +751,13 @@
                                     {{ $wFreqMeta['icon'] }}
                                   </span>
                                 @endif
+                                @if(($w->srs_attempts_count ?? 0) > 0)
+                                  <span class="badge rounded-pill"
+                                        title="Đã vào vòng lặp Spaced Repetition ({{ $w->srs_attempts_count }} lượt ôn) — ưu tiên các từ chưa có nhãn này để tránh ôn thừa"
+                                        style="background: #faf5ff; color: #7e22ce; border: 1px solid #d8b4fe; font-size: 9.5px; font-weight: 700; padding: 2px 6px !important;">
+                                    🧠 SRS
+                                  </span>
+                                @endif
                                 @if($props->count() > 1)
                                   <span class="badge rounded-pill"
                                         style="background: #eff6ff; color: #2563eb; font-size: 10px; font-weight: 600; padding: 2px 6px !important;"
@@ -714,7 +770,7 @@
                             <td class="text-muted font-monospace">{{ $w->uk_phonetic }}</td>
                             <td class="text-muted font-monospace">{{ $w->us_phonetic }}</td>
                             <td class="fw-semibold text-secondary">{{ $prop->part_of_speech }}</td>
-                            <td><strong>{{ $prop->meaning }}</strong></td>
+                            <td style="font-weight: 600; color: #0f172a;">{{ $prop->meaning }}</td>
                             <td class="small">
                               @if($prop->example_sentence)
                                 <em>{{ $prop->example_sentence }}</em><br>
@@ -765,11 +821,12 @@
                               data-levels="{{ implode('|', $w->vocab_levels ?? []) }}"
                               onclick="window.location.href='{{ $detailUrl }}'"
                               style="cursor: pointer; transition: all 0.2s;">
+                            <td class="sticky-stt-col"></td>
                             <td class="sticky-word-col"></td>
                             <td></td>
                             <td></td>
                             <td class="fw-semibold text-secondary">{{ $prop->part_of_speech }}</td>
-                            <td><strong>{{ $prop->meaning }}</strong></td>
+                            <td style="font-weight: 600; color: #0f172a;">{{ $prop->meaning }}</td>
                             <td class="small">
                               @if($prop->example_sentence)
                                 <em>{{ $prop->example_sentence }}</em><br>
@@ -806,6 +863,7 @@
                             data-levels="{{ implode('|', $w->vocab_levels ?? []) }}"
                             onclick="window.location.href='{{ $detailUrl }}'"
                             style="cursor: pointer;">
+                          <td class="text-center text-muted fw-semibold font-monospace sticky-stt-col" style="font-size: 12.5px;">{{ number_format($rowStt) }}</td>
                           <td class="ps-3 fw-bold text-primary sticky-word-col">{{ $w->word }}</td>
                           <td class="text-muted font-monospace">{{ $w->uk_phonetic }}</td>
                           <td class="text-muted font-monospace">{{ $w->us_phonetic }}</td>
@@ -835,13 +893,109 @@
 
                     <!-- Empty filter result row -->
                     <tr id="myVocabEmptyFilterRow" class="d-none">
-                      <td id="myVocabEmptyFilterCell" colspan="9" class="text-center py-4 text-muted">
+                      <td id="myVocabEmptyFilterCell" colspan="10" class="text-center py-4 text-muted">
                         Không tìm thấy từ vựng nào khớp với bộ lọc hiện tại.
                         <button type="button" id="clearFilterInlineBtn" class="btn btn-link btn-sm p-0 ms-1 fw-semibold">Xóa bộ lọc</button>
                       </td>
                     </tr>
                   </tbody>
                 </table>
+              </div>
+
+              <!-- Phân trang phía máy chủ: 2 chế độ (Phân trang số / Xem thêm) -->
+              @php
+                $curP = $myWords->currentPage();
+                $lastP = $myWords->lastPage();
+                $startP = max(1, $curP - 2);
+                $endP = min($lastP, $curP + 2);
+                $perPageNum = (int) ($af['per_page'] ?? 50);
+                $remainingCount = max(0, $myWords->total() - ($myWords->lastItem() ?? 0));
+              @endphp
+              <div id="myVocabPaginationBar" class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3 pt-3 border-top">
+                <div class="d-flex align-items-center gap-2 small text-muted flex-wrap">
+                  <span id="myVocabPageSummaryText"
+                        data-first="{{ $myWords->firstItem() ?? 0 }}"
+                        data-last="{{ $myWords->lastItem() ?? 0 }}"
+                        data-total="{{ $myWords->total() }}"
+                        data-cur-page="{{ $curP }}"
+                        data-last-page="{{ $lastP }}"
+                        data-per-page="{{ $perPageNum }}">
+                    Đang xem <strong>{{ number_format($myWords->firstItem() ?? 0) }}–{{ number_format($myWords->lastItem() ?? 0) }}</strong>
+                    / <strong>{{ number_format($myWords->total()) }}</strong> từ
+                    (Trang {{ $curP }} / {{ $lastP }})
+                  </span>
+                  <select id="myVocabPageSizeSelect" class="form-select form-select-sm" style="width: auto; border-radius: 8px; font-size: 12.5px;">
+                    @foreach([25, 50, 100, 200, 500, 1000] as $ps)
+                      <option value="{{ $ps }}" {{ $perPageNum === $ps ? 'selected' : '' }}>{{ number_format($ps) }} từ / trang</option>
+                    @endforeach
+                  </select>
+
+                  <!-- Chuyển đổi 2 kiểu phân trang -->
+                  <div class="btn-group btn-group-sm" role="group" aria-label="Kiểu phân trang">
+                    <button type="button"
+                            id="pagingModeNumberedBtn"
+                            class="btn btn-sm fw-semibold px-2"
+                            title="Hiển thị phân trang theo số trang"
+                            style="border-radius: 8px 0 0 8px; font-size: 12px;">
+                      📄 Phân trang
+                    </button>
+                    <button type="button"
+                            id="pagingModeLoadMoreBtn"
+                            class="btn btn-sm fw-semibold px-2"
+                            title="Bấm Xem thêm để nối tiếp dữ liệu vào bảng"
+                            style="border-radius: 0 8px 8px 0; font-size: 12px;">
+                      ⬇️ Xem thêm
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Kiểu 1: Phân trang số trang -->
+                <div id="myVocabNumberedControls" class="d-flex align-items-center gap-1 flex-wrap">
+                  @if($myWords->onFirstPage())
+                    <span class="btn btn-sm disabled px-3" style="border-radius: 8px; font-size: 12.5px; background: #f8fafc !important; color: #94a3b8 !important; border: 1px solid #e2e8f0 !important;">← Trước</span>
+                  @else
+                    <a href="{{ $myWords->previousPageUrl() }}" class="btn btn-sm fw-semibold px-3" style="border-radius: 8px; font-size: 12.5px; background: #ffffff !important; color: #334155 !important; border: 1px solid #cbd5e1 !important;">← Trước</a>
+                  @endif
+
+                  @if($startP > 1)
+                    <a href="{{ $myWords->url(1) }}" class="btn btn-sm px-2" style="border-radius: 8px; font-size: 12.5px; background: #ffffff !important; color: #334155 !important; border: 1px solid #cbd5e1 !important;">1</a>
+                    @if($startP > 2) <span class="px-1 text-muted">…</span> @endif
+                  @endif
+                  @for($p = $startP; $p <= $endP; $p++)
+                    @if($p === $curP)
+                      <span class="btn btn-sm btn-primary fw-bold px-2" style="border-radius: 8px; font-size: 12.5px;">{{ $p }}</span>
+                    @else
+                      <a href="{{ $myWords->url($p) }}" class="btn btn-sm px-2" style="border-radius: 8px; font-size: 12.5px; background: #ffffff !important; color: #334155 !important; border: 1px solid #cbd5e1 !important;">{{ $p }}</a>
+                    @endif
+                  @endfor
+                  @if($endP < $lastP)
+                    @if($endP < $lastP - 1) <span class="px-1 text-muted">…</span> @endif
+                    <a href="{{ $myWords->url($lastP) }}" class="btn btn-sm px-2" style="border-radius: 8px; font-size: 12.5px; background: #ffffff !important; color: #334155 !important; border: 1px solid #cbd5e1 !important;">{{ $lastP }}</a>
+                  @endif
+
+                  @if($myWords->hasMorePages())
+                    <a href="{{ $myWords->nextPageUrl() }}" class="btn btn-sm fw-semibold px-3" style="border-radius: 8px; font-size: 12.5px; background: #ffffff !important; color: #334155 !important; border: 1px solid #cbd5e1 !important;">Sau →</a>
+                  @else
+                    <span class="btn btn-sm disabled px-3" style="border-radius: 8px; font-size: 12.5px; background: #f8fafc !important; color: #94a3b8 !important; border: 1px solid #e2e8f0 !important;">Sau →</span>
+                  @endif
+                </div>
+
+                <!-- Kiểu 2: Nút Xem thêm (AJAX Load More) -->
+                <div id="myVocabLoadMoreControls" class="d-none">
+                  @if($myWords->hasMorePages())
+                    <button type="button"
+                            id="myVocabLoadMoreBtn"
+                            data-next-url="{{ $myWords->nextPageUrl() }}"
+                            class="btn btn-sm btn-primary fw-semibold px-4"
+                            style="border-radius: 8px; font-size: 13px;">
+                      ⬇️ Xem thêm +{{ number_format(min($perPageNum, $remainingCount)) }} từ (còn {{ number_format($remainingCount) }} từ)
+                    </button>
+                  @else
+                    <span class="badge rounded-pill px-3 py-2" style="background: #dcfce7; color: #166534; font-size: 12px;">
+                      ✅ Đã hiển thị toàn bộ danh sách
+                    </span>
+                  @endif
+                </div>
               </div>
             @endif
             <!-- End Bảng Từ vựng của tôi -->
@@ -910,173 +1064,88 @@
 
   <script>
     document.addEventListener('DOMContentLoaded', function () {
-      const searchInput = document.getElementById('myVocabSearch');
-      const frequencySelect = document.getElementById('myVocabFrequencyFilter');
-      const statusSelect = document.getElementById('myVocabStatusFilter');
-      const posSelect = document.getElementById('myVocabPosFilter');
-      const topicSelect = document.getElementById('myVocabTopicFilter');
-      const refSelect = document.getElementById('myVocabRefFilter');
-      const resetBtn = document.getElementById('resetMyVocabFilters');
-      const clearInlineBtn = document.getElementById('clearFilterInlineBtn');
-      const countBadge = document.getElementById('myVocabCountBadge');
-      const emptyFilterRow = document.getElementById('myVocabEmptyFilterRow');
-      const rows = Array.from(document.querySelectorAll('#myVocabTableBody .my-vocab-row'));
-      const totalWords = document.querySelectorAll('#myVocabTableBody tr.word-row').length;
-      const activeLevelBadge = document.getElementById('activeLevelBadge');
-      const activeLevelBadgeText = document.getElementById('activeLevelBadgeText');
+      const filterForm = document.getElementById('myVocabFilterForm');
+      const levelHiddenInput = document.getElementById('myVocabLevelHidden');
+      const perPageHiddenInput = document.getElementById('myVocabPerPageHidden');
+      const pageSizeSelect = document.getElementById('myVocabPageSizeSelect');
       const clearActiveLevelBadgeBtn = document.getElementById('clearActiveLevelBadgeBtn');
       const clearLevelFilterFromModal = document.getElementById('clearLevelFilterFromModal');
-      const levelModalEl = document.getElementById('vocabLevelBreakdownModal');
-      let activeLevelFilter = '';
-      let activeLevelLabel = '';
       const expandedWordIds = new Set();
 
-      function applyFilters() {
-        const keyword = (searchInput?.value || '').trim().toLowerCase();
-        const frequency = frequencySelect?.value || '';
-        const status = statusSelect?.value || '';
-        const pos = posSelect?.value || '';
-        const topic = topicSelect?.value || '';
-        const ref = refSelect?.value || '';
-
-        const hasActiveFilter = !!(keyword || frequency || status || pos || topic || ref || activeLevelFilter);
-        if (resetBtn) {
-          resetBtn.classList.toggle('d-none', !hasActiveFilter);
-        }
-        if (activeLevelBadge && activeLevelBadgeText) {
-          if (activeLevelFilter) {
-            activeLevelBadgeText.textContent = 'Mức độ: ' + activeLevelLabel;
-            activeLevelBadge.classList.remove('d-none');
-            activeLevelBadge.classList.add('d-inline-flex');
-          } else {
-            activeLevelBadge.classList.add('d-none');
-            activeLevelBadge.classList.remove('d-inline-flex');
-          }
-        }
-
-        let visibleWords = 0;
-
-        rows.forEach(function (row) {
-          const searchBlob = row.dataset.search || '';
-          const rowFrequency = row.dataset.frequency || 'unset';
-          const rowStatus = row.dataset.status || '';
-          const rowPos = (row.dataset.pos || '').split('|').filter(Boolean);
-          const rowTopics = (row.dataset.topics || '').split('|').filter(Boolean);
-          const rowRefs = (row.dataset.refs || '').split('|').filter(Boolean);
-          const rowLevels = (row.dataset.levels || '').split('|').filter(Boolean);
-
-          const matchKeyword = !keyword || searchBlob.includes(keyword);
-          const matchFrequency = !frequency || rowFrequency === frequency;
-          const matchStatus = !status || rowStatus === status;
-          const matchPos = !pos || rowPos.includes(pos);
-          const matchTopic = !topic || rowTopics.includes(topic);
-          const matchRef = !ref || rowRefs.includes(ref);
-          const matchLevel = !activeLevelFilter || rowLevels.includes(activeLevelFilter);
-
-          const isMatch = matchKeyword && matchFrequency && matchStatus && matchPos && matchTopic && matchRef && matchLevel;
-          if (row.classList.contains('pos-row')) {
-            const wordId = row.dataset.wordId || '';
-            row.classList.toggle('d-none', !(isMatch && expandedWordIds.has(wordId)));
-          } else {
-            row.classList.toggle('d-none', !isMatch);
-            if (isMatch && row.classList.contains('word-row')) visibleWords++;
-          }
+      // Auto-submit server-side filter form on dropdown change
+      document.querySelectorAll('.vocab-auto-submit').forEach(function (el) {
+        el.addEventListener('change', function () {
+          if (filterForm) filterForm.submit();
         });
+      });
 
-        if (countBadge) {
-          countBadge.textContent = `Hiển thị ${visibleWords} / ${totalWords} từ`;
-        }
-        if (emptyFilterRow) {
-          emptyFilterRow.classList.toggle('d-none', !(totalWords > 0 && visibleWords === 0));
-        }
+      if (pageSizeSelect) {
+        pageSizeSelect.addEventListener('change', function () {
+          if (perPageHiddenInput) perPageHiddenInput.value = pageSizeSelect.value;
+          if (filterForm) filterForm.submit();
+        });
       }
 
-      // Accordion đóng / mở các dòng nét nghĩa phụ của từng từ vựng
-      document.querySelectorAll('.vocab-accordion-btn').forEach(function (btn) {
-        btn.addEventListener('click', function (e) {
+      // Accordion đóng / mở các dòng nét nghĩa phụ (dùng event delegation để hỗ trợ cả các dòng mới nối từ nút Xem thêm)
+      const tableBody = document.getElementById('myVocabTableBody');
+      if (tableBody) {
+        tableBody.addEventListener('click', function (e) {
+          const btn = e.target.closest('.vocab-accordion-btn');
+          if (!btn) return;
           e.stopPropagation();
           const wordId = btn.dataset.wordId || '';
           const extraCount = btn.dataset.extraCount || '';
           if (!wordId) return;
 
-          if (expandedWordIds.has(wordId)) {
-            expandedWordIds.delete(wordId);
-            btn.classList.remove('is-expanded');
-            btn.setAttribute('aria-expanded', 'false');
-            btn.title = 'Mở rộng thêm ' + extraCount + ' nét nghĩa';
-          } else {
+          const isNowExpanded = !expandedWordIds.has(wordId);
+          if (isNowExpanded) {
             expandedWordIds.add(wordId);
             btn.classList.add('is-expanded');
             btn.setAttribute('aria-expanded', 'true');
             btn.title = 'Thu gọn các nét nghĩa';
+          } else {
+            expandedWordIds.delete(wordId);
+            btn.classList.remove('is-expanded');
+            btn.setAttribute('aria-expanded', 'false');
+            btn.title = 'Mở rộng thêm ' + extraCount + ' nét nghĩa';
           }
 
-          applyFilters();
+          tableBody.querySelectorAll('tr.pos-row[data-word-id="' + wordId + '"]').forEach(function (subRow) {
+            subRow.classList.toggle('d-none', !isNowExpanded);
+          });
         });
-      });
-
-      function resetAllFilters() {
-        if (searchInput) searchInput.value = '';
-        if (frequencySelect) frequencySelect.value = '';
-        if (statusSelect) statusSelect.value = '';
-        if (posSelect) posSelect.value = '';
-        if (topicSelect) topicSelect.value = '';
-        if (refSelect) refSelect.value = '';
-        activeLevelFilter = '';
-        activeLevelLabel = '';
-        applyFilters();
       }
 
       document.querySelectorAll('.level-breakdown-item').forEach(function (item) {
         item.addEventListener('click', function () {
-          activeLevelFilter = item.dataset.filterLevel || '';
-          activeLevelLabel = item.dataset.filterLevelLabel || activeLevelFilter;
-          applyFilters();
-          if (levelModalEl && window.bootstrap) {
-            const modalInstance = window.bootstrap.Modal.getInstance(levelModalEl) || new window.bootstrap.Modal(levelModalEl);
-            modalInstance.hide();
-          }
+          if (levelHiddenInput) levelHiddenInput.value = item.dataset.filterLevel || '';
+          if (filterForm) filterForm.submit();
         });
       });
 
       if (clearActiveLevelBadgeBtn) {
         clearActiveLevelBadgeBtn.addEventListener('click', function () {
-          activeLevelFilter = '';
-          activeLevelLabel = '';
-          applyFilters();
+          if (levelHiddenInput) levelHiddenInput.value = '';
+          if (filterForm) filterForm.submit();
         });
       }
 
       if (clearLevelFilterFromModal) {
         clearLevelFilterFromModal.addEventListener('click', function () {
-          activeLevelFilter = '';
-          activeLevelLabel = '';
-          applyFilters();
-          if (levelModalEl && window.bootstrap) {
-            const modalInstance = window.bootstrap.Modal.getInstance(levelModalEl);
-            if (modalInstance) modalInstance.hide();
-          }
+          if (levelHiddenInput) levelHiddenInput.value = '';
+          if (filterForm) filterForm.submit();
         });
       }
 
-      [searchInput, frequencySelect, statusSelect, posSelect, topicSelect, refSelect].forEach(function (el) {
-        if (!el) return;
-        el.addEventListener(el.tagName === 'INPUT' ? 'input' : 'change', applyFilters);
-      });
-
-      if (resetBtn) resetBtn.addEventListener('click', resetAllFilters);
-      if (clearInlineBtn) clearInlineBtn.addEventListener('click', resetAllFilters);
-
       // Toggle expandable tracking columns (+ / − button)
       const toggleExtraColsBtn = document.getElementById('toggleExtraColsBtn');
-      const extraCols = document.querySelectorAll('.extra-vocab-col');
       const emptyFilterCell = document.getElementById('myVocabEmptyFilterCell');
       let extraColsExpanded = false;
 
       if (toggleExtraColsBtn) {
         toggleExtraColsBtn.addEventListener('click', function () {
           extraColsExpanded = !extraColsExpanded;
-          extraCols.forEach(function (el) {
+          document.querySelectorAll('.extra-vocab-col').forEach(function (el) {
             el.classList.toggle('d-none', !extraColsExpanded);
           });
           toggleExtraColsBtn.textContent = extraColsExpanded ? '−' : '+';
@@ -1087,7 +1156,110 @@
           toggleExtraColsBtn.classList.toggle('btn-primary', extraColsExpanded);
           toggleExtraColsBtn.classList.toggle('btn-outline-primary', !extraColsExpanded);
           if (emptyFilterCell) {
-            emptyFilterCell.setAttribute('colspan', extraColsExpanded ? '13' : '9');
+            emptyFilterCell.setAttribute('colspan', extraColsExpanded ? '14' : '10');
+          }
+        });
+      }
+
+      // 2-Mode Pagination Switcher: Phân trang số vs Xem thêm (AJAX Load More)
+      const modeNumberedBtn = document.getElementById('pagingModeNumberedBtn');
+      const modeLoadMoreBtn = document.getElementById('pagingModeLoadMoreBtn');
+      const numberedControls = document.getElementById('myVocabNumberedControls');
+      const loadMoreControls = document.getElementById('myVocabLoadMoreControls');
+      const loadMoreBtn = document.getElementById('myVocabLoadMoreBtn');
+      const summaryTextEl = document.getElementById('myVocabPageSummaryText');
+      const topCountBadge = document.getElementById('myVocabCountBadge');
+      const emptyFilterRowEl = document.getElementById('myVocabEmptyFilterRow');
+
+      function applyPagingMode(mode) {
+        const isLoadMore = (mode === 'load_more');
+        if (numberedControls) numberedControls.classList.toggle('d-none', isLoadMore);
+        if (loadMoreControls) loadMoreControls.classList.toggle('d-none', !isLoadMore);
+
+        if (modeNumberedBtn) {
+          modeNumberedBtn.style.setProperty('background', !isLoadMore ? '#2563eb' : '#ffffff', 'important');
+          modeNumberedBtn.style.setProperty('color', !isLoadMore ? '#ffffff' : '#334155', 'important');
+          modeNumberedBtn.style.setProperty('border', '1px solid ' + (!isLoadMore ? '#2563eb' : '#cbd5e1'), 'important');
+        }
+        if (modeLoadMoreBtn) {
+          modeLoadMoreBtn.style.setProperty('background', isLoadMore ? '#2563eb' : '#ffffff', 'important');
+          modeLoadMoreBtn.style.setProperty('color', isLoadMore ? '#ffffff' : '#334155', 'important');
+          modeLoadMoreBtn.style.setProperty('border', '1px solid ' + (isLoadMore ? '#2563eb' : '#cbd5e1'), 'important');
+        }
+        try { localStorage.setItem('myVocabPagingMode', mode); } catch (e) {}
+      }
+
+      const savedPagingMode = (function () {
+        try { return localStorage.getItem('myVocabPagingMode') || 'numbered'; } catch (e) { return 'numbered'; }
+      })();
+      applyPagingMode(savedPagingMode);
+
+      if (modeNumberedBtn) {
+        modeNumberedBtn.addEventListener('click', function () { applyPagingMode('numbered'); });
+      }
+      if (modeLoadMoreBtn) {
+        modeLoadMoreBtn.addEventListener('click', function () { applyPagingMode('load_more'); });
+      }
+
+      if (loadMoreBtn && tableBody) {
+        loadMoreBtn.addEventListener('click', async function () {
+          const nextUrl = loadMoreBtn.dataset.nextUrl || '';
+          if (!nextUrl) return;
+
+          loadMoreBtn.disabled = true;
+          const prevText = loadMoreBtn.textContent;
+          loadMoreBtn.textContent = '⏳ Đang tải thêm từ vựng...';
+
+          try {
+            const res = await fetch(nextUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const htmlText = await res.text();
+            const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+
+            const newRows = doc.querySelectorAll('#myVocabTableBody tr.my-vocab-row');
+            newRows.forEach(function (tr) {
+              // Sync expandable tracking columns state on newly appended rows
+              tr.querySelectorAll('.extra-vocab-col').forEach(function (td) {
+                td.classList.toggle('d-none', !extraColsExpanded);
+              });
+              if (emptyFilterRowEl) {
+                tableBody.insertBefore(tr, emptyFilterRowEl);
+              } else {
+                tableBody.appendChild(tr);
+              }
+            });
+
+            // Read updated pagination state from fetched page
+            const fetchedSummary = doc.getElementById('myVocabPageSummaryText');
+            const fetchedLoadMore = doc.getElementById('myVocabLoadMoreBtn');
+
+            const firstItem = summaryTextEl ? Number(summaryTextEl.dataset.first || 1) : 1;
+            const newLastItem = fetchedSummary ? Number(fetchedSummary.dataset.last || 0) : 0;
+            const totalItems = fetchedSummary ? Number(fetchedSummary.dataset.total || 0) : 0;
+            const perPage = fetchedSummary ? Number(fetchedSummary.dataset.perPage || 50) : 50;
+            const remaining = Math.max(0, totalItems - newLastItem);
+
+            if (summaryTextEl && newLastItem > 0) {
+              summaryTextEl.dataset.last = String(newLastItem);
+              summaryTextEl.innerHTML =
+                'Đang xem <strong>' + firstItem.toLocaleString('vi-VN') + '–' + newLastItem.toLocaleString('vi-VN') + '</strong>' +
+                ' / <strong>' + totalItems.toLocaleString('vi-VN') + '</strong> từ';
+            }
+            if (topCountBadge && newLastItem > 0) {
+              topCountBadge.textContent = 'Hiển thị ' + firstItem.toLocaleString('vi-VN') + '–' + newLastItem.toLocaleString('vi-VN') + ' / ' + totalItems.toLocaleString('vi-VN') + ' từ';
+            }
+
+            if (fetchedLoadMore && fetchedLoadMore.dataset.nextUrl) {
+              loadMoreBtn.dataset.nextUrl = fetchedLoadMore.dataset.nextUrl;
+              loadMoreBtn.textContent = '⬇️ Xem thêm +' + Math.min(perPage, remaining).toLocaleString('vi-VN') + ' từ (còn ' + remaining.toLocaleString('vi-VN') + ' từ)';
+              loadMoreBtn.disabled = false;
+            } else {
+              loadMoreControls.innerHTML = '<span class="badge rounded-pill px-3 py-2" style="background: #dcfce7; color: #166534; font-size: 12px;">✅ Đã hiển thị toàn bộ danh sách</span>';
+            }
+          } catch (err) {
+            loadMoreBtn.textContent = prevText;
+            loadMoreBtn.disabled = false;
+            alert('Không thể tải thêm từ vựng. Vui lòng thử lại.');
           }
         });
       }

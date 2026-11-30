@@ -12,10 +12,15 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AssessmentController;
 //
 use App\Http\Controllers\VocabularyController;
+use App\Http\Controllers\VocabBatchSessionController;
 //
 use App\Http\Controllers\Grammar\GrammarController;
 use App\Http\Controllers\Grammar\GrammarCategoryController;
 use App\Http\Controllers\Grammar\GrammarTopicController;
+use App\Http\Controllers\Grammar\GrammarPeriodicAssessmentController;
+use App\Http\Controllers\Grammar\GrammarReviewController;
+use App\Http\Controllers\Grammar\GrammarCustomReviewMethodController;
+use App\Http\Controllers\Grammar\GrammarEvaluationController;
 
 /*
 |--------------------------------------------------------------------------
@@ -75,6 +80,27 @@ Route::get('/vocabulary/export', [VocabularyController::class, 'exportExcel'])->
 Route::get('/vocabulary/template', [VocabularyController::class, 'downloadTemplate'])->name('vocabulary.template');
 Route::post('/vocabulary/import', [VocabularyController::class, 'importExcel'])->name('vocabulary.import');
 
+// Vocabulary Phase 1 Batch Review Sessions (100 words / 30 min — 3 rounds wrong-word filtering)
+Route::prefix('vocabulary/sessions')->name('vocabulary.sessions.')->group(function () {
+    Route::get('/', [VocabBatchSessionController::class, 'index'])->name('index');
+    Route::get('/master-review', [VocabBatchSessionController::class, 'masterReview'])->name('master-review');
+    Route::get('/export-srs', [VocabBatchSessionController::class, 'exportSrsExcel'])->name('export-srs');
+    Route::get('/export-history', [VocabBatchSessionController::class, 'exportHistoryExcel'])->name('export-history');
+    Route::get('/history-notebook', [VocabBatchSessionController::class, 'historyNotebook'])->name('history-notebook');
+    Route::get('/export-history-pdf', [VocabBatchSessionController::class, 'exportHistoryPdf'])->name('export-history-pdf');
+    Route::get('/import-template', [VocabBatchSessionController::class, 'downloadImportTemplate'])->name('import-template');
+    Route::post('/import-history', [VocabBatchSessionController::class, 'importHistoryExcel'])->name('import-history');
+    Route::get('/word/{wordId}/history', [VocabBatchSessionController::class, 'wordHistory'])->name('word-history');
+    Route::post('/start', [VocabBatchSessionController::class, 'start'])->name('start');
+    Route::get('/{id}/practice', [VocabBatchSessionController::class, 'practice'])->name('practice');
+    Route::post('/{id}/item', [VocabBatchSessionController::class, 'saveItem'])->name('save-item');
+    Route::post('/{id}/items-bulk', [VocabBatchSessionController::class, 'saveItemsBulk'])->name('save-items-bulk');
+    Route::post('/{id}/complete', [VocabBatchSessionController::class, 'complete'])->name('complete');
+    Route::get('/{id}/summary', [VocabBatchSessionController::class, 'summary'])->name('summary');
+    Route::post('/items/{itemId}/toggle-flag', [VocabBatchSessionController::class, 'toggleFlag'])->name('toggle-flag');
+    Route::delete('/{id}', [VocabBatchSessionController::class, 'destroy'])->name('destroy');
+});
+
 // Vocabulary 
 Route::resource('vocabulary', VocabularyController::class, [
     'names' => [
@@ -129,6 +155,16 @@ Route::prefix('vocabulary-admin')->name('vocabulary.admin.')->middleware(['auth'
     Route::delete('/properties/{id}', [VocabularyController::class, 'destroyProperty'])->name('properties.destroy');
 });
 
+// Grammar Periodic Assessments (Tuần / Tháng — must be before resource route)
+Route::prefix('grammar/periodic-assessments')->name('grammar.periodic.')->group(function () {
+    Route::get('/', [GrammarPeriodicAssessmentController::class, 'index'])->name('index');
+    Route::post('/start', [GrammarPeriodicAssessmentController::class, 'start'])->name('start');
+    Route::post('/submit', [GrammarPeriodicAssessmentController::class, 'submit'])->name('submit');
+    Route::get('/{id}', [GrammarPeriodicAssessmentController::class, 'show'])->name('show');
+    Route::post('/{id}/note', [GrammarPeriodicAssessmentController::class, 'updateNote'])->name('note');
+    Route::delete('/{id}', [GrammarPeriodicAssessmentController::class, 'destroy'])->name('destroy');
+});
+
 // Grammar
 Route::resource('grammar', GrammarController::class, [
     'names' => [
@@ -145,11 +181,19 @@ Route::resource('grammar', GrammarController::class, [
 //
 Route::get('/grammar/lesson/{id}', [GrammarLessonController::class, 'show'])->name('grammar.lesson.show');
 Route::post('/grammar/lesson/{id}/save-html', [GrammarLessonController::class, 'saveHtmlContent'])->name('grammar.lesson.save-html');
+Route::post('/grammar/lesson/{id}/versions/{versionId}/restore', [GrammarLessonController::class, 'restoreVersion'])->name('grammar.lesson.versions.restore');
+Route::post('/grammar/lesson/{id}/versions/reset-admin', [GrammarLessonController::class, 'resetToAdminBase'])->name('grammar.lesson.versions.reset-admin');
 
-// Chức năng ôn tập & xem chi tiết bài ôn
-Route::get('/grammar/lessons/{id}/review', [GrammarLessonController::class, 'review'])->name('grammar.lessons.review');
-Route::post('/grammar/lessons/{id}/review', [GrammarLessonController::class, 'submitReview'])->name('grammar.lessons.submit-review');
-Route::get('/grammar/reviews/{id}', [GrammarLessonController::class, 'showReview'])->name('grammar.reviews.show');
+// Chức năng ôn tập & xem chi tiết bài ôn (Module GrammarReviewController)
+Route::get('/grammar/lessons/{id}/review', [GrammarReviewController::class, 'index'])->name('grammar.lessons.review');
+Route::post('/grammar/lessons/{id}/review', [GrammarReviewController::class, 'submit'])->name('grammar.lessons.submit-review');
+Route::get('/grammar/reviews/{id}', [GrammarReviewController::class, 'show'])->name('grammar.reviews.show');
+Route::post('/grammar/reviews/{id}/evaluate', [GrammarEvaluationController::class, 'evaluate'])->name('grammar.reviews.evaluate');
+
+// Phương pháp ôn tập tùy chỉnh cho từng bài ngữ pháp (Module GrammarCustomReviewMethodController)
+Route::post('/grammar/lessons/{id}/custom-methods', [GrammarCustomReviewMethodController::class, 'store'])->name('grammar.lessons.custom-methods.store');
+Route::put('/grammar/lessons/{id}/custom-methods/{methodId}', [GrammarCustomReviewMethodController::class, 'update'])->name('grammar.lessons.custom-methods.update');
+Route::delete('/grammar/lessons/{id}/custom-methods/{methodId}', [GrammarCustomReviewMethodController::class, 'destroy'])->name('grammar.lessons.custom-methods.destroy');
 
 // Chức năng theo dõi tiến trình học từng phần kiến thức (Quá trình học một kiến thức)
 Route::post('/grammar/lesson/{id}/progress', [GrammarLessonController::class, 'saveProgress'])->name('grammar.lesson.progress.save');
@@ -165,82 +209,85 @@ Route::prefix('grammar-admin')->name('grammar.admin.')->middleware(['auth', 'adm
 });
 
 
-// Listening — Full CRUD
-Route::resource('listening', ListeningController::class, [
-    'names' => [
-        'index'   => 'listening.index',
-        'create'  => 'listening.create',
-        'store'   => 'listening.store',
-        'show'    => 'listening.show',
-        'edit'    => 'listening.edit',
-        'update'  => 'listening.update',
-        'destroy' => 'listening.destroy',
-    ]
-]);
+// Listening, Document & Reading Analyzer (Admin Only — đang xây dựng)
+Route::middleware(['auth', 'admin'])->group(function () {
+    // Listening — Full CRUD
+    Route::resource('listening', ListeningController::class, [
+        'names' => [
+            'index'   => 'listening.index',
+            'create'  => 'listening.create',
+            'store'   => 'listening.store',
+            'show'    => 'listening.show',
+            'edit'    => 'listening.edit',
+            'update'  => 'listening.update',
+            'destroy' => 'listening.destroy',
+        ]
+    ]);
 
-// Listening — Audio Merger
-Route::get('/listening-merger', [ListeningMergerController::class, 'index'])->name('listening.merger.index');
-Route::post('/listening-merger/save', [ListeningMergerController::class, 'store'])->name('listening.merger.store');
+    // Listening — Audio Merger
+    Route::get('/listening-merger', [ListeningMergerController::class, 'index'])->name('listening.merger.index');
+    Route::post('/listening-merger/save', [ListeningMergerController::class, 'store'])->name('listening.merger.store');
 
-// Listening Management Panel (Admin)
-Route::prefix('listening-admin')->name('listening.admin.')->middleware(['auth', 'admin'])->group(function () {
-    Route::get('/', [ListeningController::class, 'adminIndex'])->name('index');
-});
+    // Listening Management Panel (Admin)
+    Route::prefix('listening-admin')->name('listening.admin.')->group(function () {
+        Route::get('/', [ListeningController::class, 'adminIndex'])->name('index');
+    });
 
-// Listening — Session & Assessment
-Route::post('/listening/{id}/session/start', [ListeningController::class, 'startSession'])
-    ->name('listening.session.start');
-Route::post('/listening/{id}/assessment/submit', [ListeningController::class, 'submitAssessment'])
-    ->name('listening.assessment.submit');
-Route::get('/listening/{id}/result', [ListeningController::class, 'result'])
-    ->name('listening.result');
+    // Listening — Session & Assessment
+    Route::post('/listening/{id}/session/start', [ListeningController::class, 'startSession'])
+        ->name('listening.session.start');
+    Route::post('/listening/{id}/assessment/submit', [ListeningController::class, 'submitAssessment'])
+        ->name('listening.assessment.submit');
+    Route::get('/listening/{id}/result', [ListeningController::class, 'result'])
+        ->name('listening.result');
 
-// Listening — Legacy tree view
-Route::get('/listening/tree/{id}', [ListeningController::class, 'showDocumentTree'])
-    ->name('listening.tree');
+    // Listening — Legacy tree view
+    Route::get('/listening/tree/{id}', [ListeningController::class, 'showDocumentTree'])
+        ->name('listening.tree');
 
-// Document — Full CRUD
-Route::resource('document', DocumentController::class, [
-    'names' => [
-        'index'   => 'document.index',
-        'create'  => 'document.create',
-        'store'   => 'document.store',
-        'show'    => 'document.show',
-        'edit'    => 'document.edit',
-        'update'  => 'document.update',
-        'destroy' => 'document.destroy',
-    ]
-]);
+    // Document — Full CRUD
+    Route::resource('document', DocumentController::class, [
+        'names' => [
+            'index'   => 'document.index',
+            'create'  => 'document.create',
+            'store'   => 'document.store',
+            'show'    => 'document.show',
+            'edit'    => 'document.edit',
+            'update'  => 'document.update',
+            'destroy' => 'document.destroy',
+        ]
+    ]);
 
-// Document Management Panel (Admin)
-Route::prefix('document-admin')->name('document.admin.')->middleware(['auth', 'admin'])->group(function () {
-    Route::get('/', [DocumentController::class, 'adminIndex'])->name('index');
-});
+    // Document Management Panel (Admin)
+    Route::prefix('document-admin')->name('document.admin.')->group(function () {
+        Route::get('/', [DocumentController::class, 'adminIndex'])->name('index');
+    });
 
-// API: Lấy danh sách chương theo tài liệu (cho form select)
-Route::get('/api/document/{id}/parts', function (int $id) {
-    $parts = \App\Models\Document\DocumentPart::where('document_id', $id)
-        ->orderBy('order')->get(['id', 'name', 'order']);
-    return response()->json($parts);
-})->name('api.document.parts');
+    // API: Lấy danh sách chương theo tài liệu (cho form select)
+    Route::get('/api/document/{id}/parts', function (int $id) {
+        $parts = \App\Models\Document\DocumentPart::where('document_id', $id)
+            ->orderBy('order')->get(['id', 'name', 'order']);
+        return response()->json($parts);
+    })->name('api.document.parts');
 
-// Reading Analyzer
-Route::prefix('reading-analyzer')->name('reading.analyzer.')->group(function () {
-    Route::get('/', [ReadingAnalyzerController::class, 'index'])->name('index');
-    Route::post('/upload', [ReadingAnalyzerController::class, 'upload'])->name('upload');
-    Route::post('/save-words', [ReadingAnalyzerController::class, 'saveWords'])->name('saveWords');
-    Route::post('/export-docx', [ReadingAnalyzerController::class, 'exportDocx'])->name('exportDocx');
-    Route::post('/export-csv', [ReadingAnalyzerController::class, 'exportCsv'])->name('exportCsv');
+    // Reading Analyzer
+    Route::prefix('reading-analyzer')->name('reading.analyzer.')->group(function () {
+        Route::get('/', [ReadingAnalyzerController::class, 'index'])->name('index');
+        Route::post('/upload', [ReadingAnalyzerController::class, 'upload'])->name('upload');
+        Route::post('/save-words', [ReadingAnalyzerController::class, 'saveWords'])->name('saveWords');
+        Route::post('/export-docx', [ReadingAnalyzerController::class, 'exportDocx'])->name('exportDocx');
+        Route::post('/export-csv', [ReadingAnalyzerController::class, 'exportCsv'])->name('exportCsv');
 
-    // History
-    Route::get('/history', [ReadingAnalyzerController::class, 'historyIndex'])->name('history');
-    Route::delete('/history/{id}', [ReadingAnalyzerController::class, 'historyDestroy'])->name('history.destroy');
+        // History
+        Route::get('/history', [ReadingAnalyzerController::class, 'historyIndex'])->name('history');
+        Route::delete('/history/{id}', [ReadingAnalyzerController::class, 'historyDestroy'])->name('history.destroy');
 
-    // Filter Management
-    Route::get('/filters', [ReadingAnalyzerController::class, 'filterIndex'])->name('filter.index');
-    Route::post('/filters', [ReadingAnalyzerController::class, 'filterStore'])->name('filter.store');
-    Route::post('/filters/{id}/update', [ReadingAnalyzerController::class, 'filterUpdate'])->name('filter.update');
-    Route::delete('/filters/{id}', [ReadingAnalyzerController::class, 'filterDestroy'])->name('filter.destroy');
+        // Filter Management
+        Route::get('/filters', [ReadingAnalyzerController::class, 'filterIndex'])->name('filter.index');
+        Route::post('/filters', [ReadingAnalyzerController::class, 'filterStore'])->name('filter.store');
+        Route::post('/filters/{id}/update', [ReadingAnalyzerController::class, 'filterUpdate'])->name('filter.update');
+        Route::delete('/filters/{id}', [ReadingAnalyzerController::class, 'filterDestroy'])->name('filter.destroy');
+    });
 });
 
 
@@ -249,6 +296,12 @@ Route::get('/profile', [\App\Http\Controllers\ProfileController::class, 'index']
 Route::post('/profile/update', [\App\Http\Controllers\ProfileController::class, 'update'])->name('profile.update');
 Route::post('/profile/roadmap/toggle', [\App\Http\Controllers\ProfileController::class, 'toggleRoadmapStep'])->name('profile.roadmap.toggle');
 Route::get('/roadmap', [\App\Http\Controllers\ProfileController::class, 'showRoadmap'])->name('roadmap.index');
+Route::post('/roadmap/phase1/update', [\App\Http\Controllers\ProfileController::class, 'updatePhase1Session'])->name('roadmap.phase1.update');
+Route::post('/roadmap/phase1/start-date', [\App\Http\Controllers\ProfileController::class, 'updatePhase1StartDate'])->name('roadmap.phase1.start-date');
+Route::get('/roadmap/actual/template', [\App\Http\Controllers\ProfileController::class, 'downloadActualRoadmapTemplate'])->name('roadmap.actual.template');
+Route::get('/roadmap/actual/export', [\App\Http\Controllers\ProfileController::class, 'exportActualRoadmap'])->name('roadmap.actual.export');
+Route::post('/roadmap/actual/import', [\App\Http\Controllers\ProfileController::class, 'importActualRoadmap'])->name('roadmap.actual.import');
+Route::post('/roadmap/actual/clear', [\App\Http\Controllers\ProfileController::class, 'clearActualRoadmap'])->name('roadmap.actual.clear');
 
 // Achievements Admin CRUD Panel
 Route::prefix('achievements-admin')->name('achievements.admin.')->middleware(['auth', 'admin'])->group(function () {

@@ -3,7 +3,11 @@
 @section('title', 'Chi Tiết Bài Ôn Tập - Điểm: ' . $review->score)
 
 @section('content_grammar')
-  <div class="container py-4 px-3" style="max-width: 900px; background: #f8fafc; min-height: 100vh;">
+  <link rel="stylesheet" href="{{ asset('assets/css/grammar-review.css') }}?v={{ time() }}">
+  @php
+    $isWideReport = ($review->review_mode ?? ($review->answers['mode'] ?? '')) === 'copy_diff';
+  @endphp
+  <div class="container-fluid py-4 px-3 px-lg-4" style="max-width: {{ $isWideReport ? '1480px' : '900px' }}; background: #f8fafc; min-height: 100vh;">
     
     <!-- Action Header -->
     <div class="mb-4">
@@ -56,16 +60,139 @@
       </div>
     </div>
 
+    <!-- Evaluation Module: Rule-based Laravel + AI (Gemini / ChatGPT) -->
+    @include('grammars.reviews.partials.evaluation-panel')
+
     <!-- Comparative Sections Breakdown -->
     @php
-      $answers = $review->answers;
+      $answers = $review->answers ?? [];
+      $reviewMode = $review->review_mode ?? ($answers['mode'] ?? 'structured_recall');
       $isHtmlFormat = isset($answers['is_html_format']) && $answers['is_html_format'];
       $formulas = !$isHtmlFormat ? ($answers['formulas'] ?? []) : [];
       $usages = !$isHtmlFormat ? ($answers['usages'] ?? []) : [];
       $examples = !$isHtmlFormat ? ($answers['examples'] ?? []) : [];
+
+      $retryParams = ['id' => $review->lesson_id, 'mode' => $reviewMode];
+      if ($reviewMode === 'custom' && $review->custom_method_id) {
+          $retryParams['method'] = $review->custom_method_id;
+      }
     @endphp
 
-    @if($isHtmlFormat && isset($answers['sections']))
+    @if($reviewMode === 'copy_diff' && isset($answers['sections']))
+      <!-- MODE 1 REPORT: CHÉP TÀI LIỆU & ĐỐI CHIẾU -->
+      <div class="alert border-0 shadow-sm p-3 mb-4 rounded-3 d-flex justify-content-between align-items-center flex-wrap gap-2" style="background: #f0fdf4; color: #166534;">
+        <div class="small">
+          <strong>✍️ Chế độ:</strong> Chép tài liệu & Đối chiếu
+          <span class="mx-1">•</span>
+          <span>{{ !empty($answers['exclude_examples']) ? 'Đã lọc bỏ phần ví dụ (chuẩn GĐ 1)' : 'Toàn bộ tài liệu (gồm ví dụ)' }}</span>
+        </div>
+        <div class="small d-flex flex-wrap gap-2.5" style="font-size: 11.5px;">
+          <span><span class="px-1.5 py-0.5 rounded" style="background:#dcfce7; color:#166534;">Xanh</span> Khớp</span>
+          <span><span class="px-1.5 py-0.5 rounded fw-semibold" style="background:#fef08a; color:#854d0e;">Vàng</span> Còn thiếu</span>
+          <span><span class="px-1.5 py-0.5 rounded text-decoration-line-through" style="background:#fee2e2; color:#b91c1c;">Đỏ</span> Dư / sai khác</span>
+        </div>
+      </div>
+
+      @foreach($answers['sections'] as $secId => $sec)
+        <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; border-left: 5px solid #10b981 !important;">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 border-bottom pb-2.5 mb-3">
+            <h4 class="fw-bold text-dark mb-0" style="font-size: 17px;">📄 {{ $sec['title'] ?? 'Nội dung bài học' }}</h4>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <span class="badge bg-success-subtle text-success border">Khớp: {{ $sec['matched_words'] ?? 0 }}/{{ $sec['reference_words'] ?? 0 }} từ</span>
+              <span class="badge bg-warning-subtle text-warning-emphasis border">Thiếu: {{ $sec['missing_words'] ?? 0 }}</span>
+              <span class="badge bg-danger-subtle text-danger border">Dư/Sai: {{ $sec['extra_words'] ?? 0 }}</span>
+              <span class="badge bg-dark text-white">{{ $sec['accuracy'] ?? 0 }}%</span>
+            </div>
+          </div>
+
+          <!-- 3-Column Side-by-Side Comparison (Tài liệu gốc | Bản chép | Đối chiếu trực quan) -->
+          <div class="row g-3 align-items-stretch">
+            <div class="col-lg-4 d-flex flex-column">
+              <div class="p-3 rounded-3 border bg-light h-100 d-flex flex-column" style="border-color: #cbd5e1 !important;">
+                <div class="small fw-bold text-secondary mb-2 pb-1.5 border-bottom">📖 Tài liệu gốc chuẩn</div>
+                <pre class="text-dark mb-0 flex-grow-1" style="white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.7; max-height: 460px; overflow-y: auto;">{{ $sec['reference_text'] ?? '' }}</pre>
+              </div>
+            </div>
+
+            <div class="col-lg-4 d-flex flex-column">
+              <div class="p-3 rounded-3 border bg-white h-100 d-flex flex-column" style="border-color: #cbd5e1 !important;">
+                <div class="small fw-bold text-primary mb-2 pb-1.5 border-bottom">✍️ Bản chép của bạn</div>
+                <pre class="text-dark mb-0 flex-grow-1" style="white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.7; max-height: 460px; overflow-y: auto;">{{ $sec['student_text'] ?: '(Để trống)' }}</pre>
+              </div>
+            </div>
+
+            <div class="col-lg-4 d-flex flex-column">
+              <div class="gr-pane gr-pane-diff h-100">
+                <div class="gr-pane-header">
+                  <span class="small fw-bold text-dark">🔍 Đối chiếu từng dòng</span>
+                  <span class="gr-score-pill {{ ($sec['accuracy'] ?? 0) >= 80 ? 'is-high' : (($sec['accuracy'] ?? 0) >= 40 ? 'is-mid' : '') }}">{{ $sec['accuracy'] ?? 0 }}%</span>
+                </div>
+                <div class="gr-diff-legend">
+                  <span class="gr-legend-item"><i class="gr-dot gr-dot-match"></i> Đúng</span>
+                  <span class="gr-legend-item"><i class="gr-dot gr-dot-missing"></i> Còn thiếu</span>
+                  <span class="gr-legend-item"><i class="gr-dot gr-dot-extra"></i> Dư / sai</span>
+                </div>
+                <div class="gr-pane-body gr-diff-canvas">
+                  @include('grammars.reviews.partials.diff-tokens', ['tokens' => $sec['tokens'] ?? []])
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      @endforeach
+
+    @elseif($reviewMode === 'custom' && isset($answers['items']))
+      <!-- MODE 3 REPORT: PHƯƠNG PHÁP ÔN TẬP TÙY CHỈNH -->
+      <div class="alert border-0 shadow-sm p-3 mb-4 rounded-3 d-flex justify-content-between align-items-center flex-wrap gap-2" style="background: #faf5ff; color: #5b21b6;">
+        <div class="small">
+          <strong>🛠️ Phương pháp tùy chỉnh:</strong> {{ $answers['method_name'] ?? ($review->customMethod->name ?? 'Tùy chỉnh') }}
+        </div>
+        <span class="badge rounded-pill" style="background:#ede9fe; color:#6d28d9;">Điểm đạt yêu cầu: ≥ {{ $answers['passing_score'] ?? $review->lesson->passing_score }}%</span>
+      </div>
+
+      <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; border-left: 5px solid #7c3aed !important;">
+        <h4 class="fw-bold text-dark mb-4 pb-2 border-bottom" style="font-size: 17px;">📋 Chi Tiết Từng Mục Ôn Tập Tùy Chỉnh</h4>
+        <div class="d-flex flex-column gap-3.5">
+          @foreach($answers['items'] as $idx => $item)
+            @php $ok = !empty($item['is_correct']); @endphp
+            <div class="p-3.5 rounded-3 border" style="background-color: {{ $ok ? '#f0fdf4' : '#fef2f2' }}; border-color: {{ $ok ? '#bbf7d0' : '#fecaca' }} !important;">
+              <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+                <div class="fw-bold text-dark small">
+                  <span class="badge bg-dark me-1">{{ $idx + 1 }}</span>
+                  {{ $item['prompt'] ?? '' }}
+                </div>
+                <div class="d-flex align-items-center gap-1.5">
+                  <span class="badge bg-white text-dark border small">{{ $item['earned'] ?? 0 }} / {{ $item['weight'] ?? 10 }} đ ({{ $item['accuracy'] ?? 0 }}%)</span>
+                  <span class="badge {{ $ok ? 'bg-success' : 'bg-danger' }} small">{{ $ok ? '✓ Đạt' : '✕ Chưa đạt' }}</span>
+                </div>
+              </div>
+
+              <div class="mb-2">
+                <span class="text-secondary small d-block mb-1">Câu trả lời của bạn:</span>
+                <div class="p-2 bg-white rounded border {{ $ok ? 'text-success border-success' : 'text-danger border-danger' }}" style="font-size: 13.5px; white-space: pre-wrap;">{{ $item['student'] ?: '(Để trống)' }}</div>
+              </div>
+
+              @if(!empty($item['expected']))
+                <div class="mb-2">
+                  <span class="text-secondary small d-block mb-1">Đáp án mẫu:</span>
+                  <div class="p-2 bg-white rounded border border-secondary-subtle text-dark" style="font-size: 13.5px; white-space: pre-wrap;">{{ $item['expected'] }}</div>
+                </div>
+              @endif
+
+              @if(!empty($item['tokens']))
+                <div class="mt-2">
+                  <span class="text-secondary small d-block mb-1">Đối chiếu chi tiết:</span>
+                  <div class="bg-white rounded border overflow-hidden">
+                    @include('grammars.reviews.partials.diff-tokens', ['tokens' => $item['tokens']])
+                  </div>
+                </div>
+              @endif
+            </div>
+          @endforeach
+        </div>
+      </div>
+
+    @elseif($isHtmlFormat && isset($answers['sections']))
       @foreach($answers['sections'] as $secId => $sec)
         <!-- Section Card -->
         <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; background: white; border-left: 5px solid #3b82f6 !important;">
@@ -325,7 +452,7 @@
       </div>
 
       <div class="d-flex gap-3">
-        <a href="{{ route('grammar.lessons.review', $review->lesson_id) }}" class="btn btn-outline-primary px-4 py-2" style="border-radius: 8px;">
+        <a href="{{ route('grammar.lessons.review', $retryParams) }}" class="btn btn-outline-primary px-4 py-2" style="border-radius: 8px;">
           🔄 Ôn Tập Lại Bài Này
         </a>
         <a href="{{ route('grammar.lesson.show', $review->lesson_id) }}" class="btn btn-primary px-4 py-2" style="border-radius: 8px;">

@@ -57,6 +57,22 @@
                   <span>Từ vựng của tôi</span>
                 </a>
               </li>
+              <li class="nav-item">
+                <a href="{{ route('vocabulary.sessions.index') }}"
+                   class="nav-link d-flex align-items-center gap-2 fw-semibold {{ request()->routeIs('vocabulary.sessions.index', 'vocabulary.sessions.practice', 'vocabulary.sessions.summary') ? 'active' : 'text-dark' }}"
+                   style="border-radius: 10px; font-size: 14px; padding: 10px 12px;">
+                  <span>✍️</span>
+                  <span>Ôn theo phiên (GĐ 1)</span>
+                </a>
+              </li>
+              <li class="nav-item">
+                <a href="{{ route('vocabulary.sessions.master-review') }}"
+                   class="nav-link d-flex align-items-center gap-2 fw-semibold {{ request()->routeIs('vocabulary.sessions.master-review') ? 'active' : 'text-dark' }}"
+                   style="border-radius: 10px; font-size: 14px; padding: 10px 12px;">
+                  <span>🧠</span>
+                  <span>Bảng Tổng Ôn (SRS)</span>
+                </a>
+              </li>
             </ul>
           </div>
         </aside>
@@ -77,6 +93,22 @@
                    style="border-radius: 10px; font-size: 14px; padding: 10px 12px;">
                   <span>📚</span>
                   <span>Từ vựng của tôi</span>
+                </a>
+              </li>
+              <li class="nav-item">
+                <a href="{{ route('vocabulary.sessions.index') }}"
+                   class="nav-link d-flex align-items-center gap-2 fw-semibold {{ request()->routeIs('vocabulary.sessions.index', 'vocabulary.sessions.practice', 'vocabulary.sessions.summary') ? 'active' : 'text-dark' }}"
+                   style="border-radius: 10px; font-size: 14px; padding: 10px 12px;">
+                  <span>✍️</span>
+                  <span>Ôn theo phiên (GĐ 1)</span>
+                </a>
+              </li>
+              <li class="nav-item">
+                <a href="{{ route('vocabulary.sessions.master-review') }}"
+                   class="nav-link d-flex align-items-center gap-2 fw-semibold {{ request()->routeIs('vocabulary.sessions.master-review') ? 'active' : 'text-dark' }}"
+                   style="border-radius: 10px; font-size: 14px; padding: 10px 12px;">
+                  <span>🧠</span>
+                  <span>Bảng Tổng Ôn (SRS)</span>
                 </a>
               </li>
             </ul>

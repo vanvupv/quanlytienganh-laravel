@@ -31,6 +31,11 @@ p, span, li, td, th {
   color: #334155;
 }
 
+/* Override legacy yellow strong{color:#ffd700} from main.css */
+strong, b {
+  color: #0f172a;
+}
+
 /* Sidebar Reset: Dark Slate to Crisp White */
 .sidebar-nav-wrapper {
   background-color: #ffffff !important;
@@ -267,8 +272,31 @@ input[type="text"]:focus, input[type="email"]:focus, input[type="password"]:focu
 .btn {
   border-radius: 6px !important;
   font-weight: 600 !important;
-  padding: 8px 16px !important;
+  padding: 8px 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  line-height: 1.35;
   transition: all 0.2s ease !important;
+}
+
+.btn-sm {
+  padding: 5px 11px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.d-flex > form,
+.d-inline-flex > form {
+  margin: 0 !important;
+  display: inline-flex;
+  align-items: center;
+}
+
+.nav-pills .nav-link.active,
+.nav-pills .nav-link.active span {
+  color: #ffffff !important;
 }
 
 .btn-primary {
@@ -330,6 +358,20 @@ table td {
   border: 1px solid #e2e8f0 !important;
   color: #334155 !important;
   font-size: 14px !important;
+}
+
+/* Override main.css's .table>:not(caption)>*>*{padding:15px 0} which clips left/right text */
+.table > :not(caption) > * > *,
+.table tbody tr:first-child > *,
+.table tbody tr:last-child > * {
+  padding: 11px 14px !important;
+  vertical-align: middle;
+}
+
+.table.table-sm > :not(caption) > * > *,
+.table.table-sm tbody tr:first-child > *,
+.table.table-sm tbody tr:last-child > * {
+  padding: 7px 10px !important;
 }
 
 .table-hover tbody tr:hover {

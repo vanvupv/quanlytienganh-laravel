@@ -118,21 +118,6 @@
           </a>
         </li>
         <li class="nav-item">
-          <a class="nav-link fw-bold px-3 py-2 rounded-2 {{ request()->is('listening*') ? 'text-primary bg-light' : 'text-secondary' }}" href="{{ route('listening.index') }}" style="transition: all 0.2s;">
-            🎧 Luyện Nghe
-          </a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link fw-bold px-3 py-2 rounded-2 {{ request()->is('document*') ? 'text-primary bg-light' : 'text-secondary' }}" href="{{ route('document.index') }}" style="transition: all 0.2s;">
-            📚 Tài Liệu
-          </a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link fw-bold px-3 py-2 rounded-2 {{ request()->is('reading-analyzer*') ? 'text-primary bg-light' : 'text-secondary' }}" href="{{ route('reading.analyzer.index') }}" style="transition: all 0.2s;">
-            🔎 Lọc File
-          </a>
-        </li>
-        <li class="nav-item">
           <a class="nav-link fw-bold px-3 py-2 rounded-2 {{ request()->is('roadmap*') ? 'text-primary bg-light' : 'text-secondary' }}" href="{{ route('roadmap.index') }}" style="transition: all 0.2s;">
             🗺️ Lộ Trình
           </a>
@@ -180,6 +165,25 @@
               <li><hr class="dropdown-divider" style="background-color: #f1f5f9;"></li>
               
               @if(auth()->check() && auth()->user()->role === 'admin')
+                <!-- Chức năng đang xây dựng (Admin Only) -->
+                <li class="dropdown-header text-uppercase text-muted py-1" style="font-size: 9px; font-weight: 800; letter-spacing: 0.5px;">🛠️ Đang xây dựng (Admin)</li>
+                <li>
+                  <a class="dropdown-item py-1.5 d-flex align-items-center gap-2 small {{ request()->is('listening*') && !request()->is('listening-admin*') && !request()->is('listening-merger*') ? 'fw-semibold text-primary bg-light' : 'text-secondary' }}" href="{{ route('listening.index') }}">
+                    <span>🎧</span> Luyện Nghe
+                  </a>
+                </li>
+                <li>
+                  <a class="dropdown-item py-1.5 d-flex align-items-center gap-2 small {{ request()->is('document*') && !request()->is('document-admin*') ? 'fw-semibold text-primary bg-light' : 'text-secondary' }}" href="{{ route('document.index') }}">
+                    <span>📚</span> Tài Liệu
+                  </a>
+                </li>
+                <li>
+                  <a class="dropdown-item py-1.5 d-flex align-items-center gap-2 small {{ request()->is('reading-analyzer*') ? 'fw-semibold text-primary bg-light' : 'text-secondary' }}" href="{{ route('reading.analyzer.index') }}">
+                    <span>🔎</span> Lọc File
+                  </a>
+                </li>
+                <li><hr class="dropdown-divider" style="background-color: #f1f5f9;"></li>
+
                 <!-- Shortcut to admin managers -->
                 <li class="dropdown-header text-uppercase text-muted py-1" style="font-size: 9px; font-weight: 800; letter-spacing: 0.5px;">⚙️ Quản Trị (Admin)</li>
                 <li>
@@ -225,7 +229,6 @@
                 <li><hr class="dropdown-divider" style="background-color: #f1f5f9;"></li>
               @endif
               
-              <li><hr class="dropdown-divider" style="background-color: #f1f5f9;"></li>
               <li>
                 <a class="dropdown-item py-2 d-flex align-items-center gap-2 small text-danger fw-bold" href="{{ route('logout') }}">
                   <span>🚪</span> Đăng xuất

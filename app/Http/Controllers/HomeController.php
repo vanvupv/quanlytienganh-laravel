@@ -197,7 +197,8 @@ class HomeController extends Controller
             $user->english_level = $validated['english_level'];
         }
         $user->target_goal = $validated['target_goal'];
-        $user->study_goal_config = [
+        $existingConfig = is_array($user->study_goal_config) ? $user->study_goal_config : [];
+        $user->study_goal_config = array_merge($existingConfig, [
             'start_date' => $validated['start_date'] ?? Carbon::now()->toDateString(),
             'target_date' => $validated['target_date'] ?? null,
             'target_vocab' => (int) $validated['target_vocab'],
@@ -205,7 +206,7 @@ class HomeController extends Controller
             'target_grammar_lessons' => (int) $validated['target_grammar_lessons'],
             'target_listening_sessions' => (int) $validated['target_listening_sessions'],
             'note' => $validated['note'] ?? '',
-        ];
+        ]);
         $user->save();
 
         return redirect()->route('home')->with('goal_success', 'Đã cập nhật mục tiêu học tập thành công!');

@@ -21,42 +21,102 @@ class VocabularyController extends Controller
      */
     public function index(Request $request)
     {
-        // Get active student user or fallback to first database user for demo persistence
         $user = \Illuminate\Support\Facades\Auth::user() ?: \App\Models\User::first();
         $userId = $user ? $user->id : 1;
 
-        // 1. Fetch ONLY words learned by the active user ("Từ vựng của tôi")
-        // A word is considered learned if the user has a study log or a review record for it
-        $myWords = VocabWord::where(function ($query) use ($userId) {
-            $query->whereHas('studyLogs', function ($q) use ($userId) {
-                $q->where('user_id', $userId);
-            })->orWhereHas('reviews', function ($q) use ($userId) {
-                $q->where('user_id', $userId);
-            });
-        })->with([
-            'properties.stage',
-            'studyLogs' => function ($query) use ($userId) {
-                $query->where('user_id', $userId);
-            },
-            'studySessions' => function ($query) use ($userId) {
-                $query->where('user_id', $userId)->orderBy('created_at', 'desc');
-            },
-            'reviews' => function ($query) use ($userId) {
-                $query->where('user_id', $userId)->orderBy('created_at', 'desc');
-            }
-        ])->orderBy('word', 'asc')->get();
+        // 1. Collect all learned word IDs for this user using lightweight raw DB queries (low memory)
+        $logWordIds = \Illuminate\Support\Facades\DB::table('vocab_study_logs')
+            ->where('user_id', $userId)
+            ->pluck('word_id')
+            ->all();
+        $reviewWordIds = \Illuminate\Support\Facades\DB::table('vocab_reviews')
+            ->where('user_id', $userId)
+            ->distinct()
+            ->pluck('word_id')
+            ->all();
 
-        // Compute personal vocabulary statistics for "Từ vựng của tôi"
-        $masteredCount = 0;
-        $needsReviewCount = 0;
+        $learnedWordIds = array_values(array_unique(array_merge($logWordIds, $reviewWordIds)));
+        $totalLearned = count($learnedWordIds);
+
+        // 2. Compute mastered / failed / unreviewed counts using lightweight SQL
+        $latestReviewPassedMap = [];
+        if ($totalLearned > 0) {
+            $latestReviewRows = \Illuminate\Support\Facades\DB::table('vocab_reviews as r')
+                ->select('r.word_id', 'r.passed')
+                ->where('r.user_id', $userId)
+                ->orderBy('r.created_at', 'desc')
+                ->orderBy('r.id', 'desc')
+                ->get();
+
+            foreach ($latestReviewRows as $rr) {
+                if (!array_key_exists($rr->word_id, $latestReviewPassedMap)) {
+                    $latestReviewPassedMap[$rr->word_id] = (bool) $rr->passed;
+                }
+            }
+        }
+
+        $masteredWordIds = [];
+        $failedWordIds = [];
+        $unreviewedWordIds = [];
+        foreach ($learnedWordIds as $wid) {
+            if (array_key_exists($wid, $latestReviewPassedMap)) {
+                if ($latestReviewPassedMap[$wid]) {
+                    $masteredWordIds[] = $wid;
+                } else {
+                    $failedWordIds[] = $wid;
+                }
+            } else {
+                $unreviewedWordIds[] = $wid;
+            }
+        }
+        $masteredCount = count($masteredWordIds);
+        $needsReviewCount = $totalLearned - $masteredCount;
+
+        // 3. Compute study/review minutes & monthly breakdown using lightweight DB cursor
         $totalStudyMinutes = 0;
         $totalStudyOnlyMinutes = 0;
         $totalReviewOnlyMinutes = 0;
         $monthlyTimeMap = [];
-        $topicsSet = collect();
-        $referencesSet = collect();
-        $posSet = collect();
 
+        $logsForTime = \Illuminate\Support\Facades\DB::table('vocab_study_logs')
+            ->select('study_time_minutes', 'review_time_minutes', 'updated_at', 'created_at')
+            ->where('user_id', $userId)
+            ->where(function ($q) {
+                $q->where('study_time_minutes', '>', 0)->orWhere('review_time_minutes', '>', 0);
+            })
+            ->get();
+
+        foreach ($logsForTime as $log) {
+            $studyMin = (int) $log->study_time_minutes;
+            $reviewMin = (int) $log->review_time_minutes;
+            $totalStudyOnlyMinutes += $studyMin;
+            $totalReviewOnlyMinutes += $reviewMin;
+            $totalStudyMinutes += $studyMin + $reviewMin;
+
+            $logDate = $log->updated_at ?: ($log->created_at ?: \Carbon\Carbon::now());
+            $logCarbon = \Carbon\Carbon::parse($logDate);
+            $monthKey = $logCarbon->format('Y-m');
+
+            if (!isset($monthlyTimeMap[$monthKey])) {
+                $monthlyTimeMap[$monthKey] = [
+                    'month_key' => $monthKey,
+                    'label' => 'Tháng ' . $logCarbon->format('m/Y'),
+                    'year' => $logCarbon->format('Y'),
+                    'study_minutes' => 0,
+                    'review_minutes' => 0,
+                    'total_minutes' => 0,
+                ];
+            }
+            $monthlyTimeMap[$monthKey]['study_minutes'] += $studyMin;
+            $monthlyTimeMap[$monthKey]['review_minutes'] += $reviewMin;
+            $monthlyTimeMap[$monthKey]['total_minutes'] += $studyMin + $reviewMin;
+        }
+
+        krsort($monthlyTimeMap);
+        $monthlyTimeBreakdown = array_values($monthlyTimeMap);
+        $availableTimeYears = collect($monthlyTimeBreakdown)->pluck('year')->unique()->values()->all();
+
+        // 4. Compute level breakdown & filter dropdown options via lightweight DB query
         $levelBreakdown = [
             'tacb' => [
                 'key' => 'tacb',
@@ -91,49 +151,161 @@ class VocabularyController extends Controller
                 'count' => 0,
             ],
         ];
-        $otherLevelCount = 0;
 
-        $nowDay = \Carbon\Carbon::now()->startOfDay();
+        $wordLevelsMap = [];
+        $topicsSet = [];
+        $referencesSet = [];
+        $posSet = [];
 
-        foreach ($myWords as $w) {
-            $latestReview = $w->reviews->first(); // already sorted desc
-            if ($latestReview && $latestReview->passed) {
-                $masteredCount++;
-            } else {
-                $needsReviewCount++;
-            }
+        if ($totalLearned > 0) {
+            $learnedLookup = array_flip($learnedWordIds);
+            foreach (\Illuminate\Support\Facades\DB::table('vocab_properties')->select('word_id', 'part_of_speech', 'topic', 'reference')->cursor() as $pRow) {
+                if (!isset($learnedLookup[$pRow->word_id])) continue;
 
-            foreach ($w->studyLogs as $log) {
-                $studyMin = (int) $log->study_time_minutes;
-                $reviewMin = (int) $log->review_time_minutes;
-                $totalStudyOnlyMinutes += $studyMin;
-                $totalReviewOnlyMinutes += $reviewMin;
-                $totalStudyMinutes += $studyMin + $reviewMin;
-
-                $logDate = $log->updated_at ?: ($log->created_at ?: \Carbon\Carbon::now());
-                $logCarbon = \Carbon\Carbon::parse($logDate);
-                $monthKey = $logCarbon->format('Y-m');
-
-                if (!isset($monthlyTimeMap[$monthKey])) {
-                    $monthlyTimeMap[$monthKey] = [
-                        'month_key' => $monthKey,
-                        'label' => 'Tháng ' . $logCarbon->format('m/Y'),
-                        'year' => $logCarbon->format('Y'),
-                        'study_minutes' => 0,
-                        'review_minutes' => 0,
-                        'total_minutes' => 0,
-                    ];
+                if (!empty($pRow->part_of_speech)) $posSet[$pRow->part_of_speech] = true;
+                if (!empty($pRow->topic)) $topicsSet[$pRow->topic] = true;
+                if (!empty($pRow->reference)) {
+                    $referencesSet[$pRow->reference] = true;
+                    $refLower = mb_strtolower(trim($pRow->reference), 'UTF-8');
+                    if (str_contains($refLower, 'tacb') || str_contains($refLower, 'cơ bản') || str_contains($refLower, 'co ban')) {
+                        $wordLevelsMap[$pRow->word_id]['tacb'] = true;
+                    }
+                    if (str_contains($refLower, 'toeic')) {
+                        $wordLevelsMap[$pRow->word_id]['toeic'] = true;
+                    }
+                    if (str_contains($refLower, 'ielts')) {
+                        $wordLevelsMap[$pRow->word_id]['ielts'] = true;
+                    }
+                    if (str_contains($refLower, 'chuyên ngành') || str_contains($refLower, 'chuyen nganh') || str_contains($refLower, 'specialized') || preg_match('/\besp\b/u', $refLower)) {
+                        $wordLevelsMap[$pRow->word_id]['specialized'] = true;
+                    }
                 }
-                $monthlyTimeMap[$monthKey]['study_minutes'] += $studyMin;
-                $monthlyTimeMap[$monthKey]['review_minutes'] += $reviewMin;
-                $monthlyTimeMap[$monthKey]['total_minutes'] += $studyMin + $reviewMin;
             }
+        }
 
-            // Tracking metadata for expandable columns:
-            // 1. Tổng số lần ôn
+        $otherLevelCount = 0;
+        $levelWordIdSets = ['tacb' => [], 'toeic' => [], 'ielts' => [], 'specialized' => [], 'other' => []];
+        foreach ($learnedWordIds as $wid) {
+            if (empty($wordLevelsMap[$wid])) {
+                $otherLevelCount++;
+                $levelWordIdSets['other'][] = $wid;
+            } else {
+                foreach (array_keys($wordLevelsMap[$wid]) as $lvKey) {
+                    $levelBreakdown[$lvKey]['count']++;
+                    $levelWordIdSets[$lvKey][] = $wid;
+                }
+            }
+        }
+
+        $myVocabStats = [
+            'totalLearned' => $totalLearned,
+            'masteredCount' => $masteredCount,
+            'needsReviewCount' => $needsReviewCount,
+            'totalStudyMinutes' => $totalStudyMinutes,
+            'totalStudyOnlyMinutes' => $totalStudyOnlyMinutes,
+            'totalReviewOnlyMinutes' => $totalReviewOnlyMinutes,
+            'monthlyTimeBreakdown' => $monthlyTimeBreakdown,
+            'availableTimeYears' => $availableTimeYears,
+            'levelBreakdown' => array_values($levelBreakdown),
+            'otherLevelCount' => $otherLevelCount,
+        ];
+
+        $topicsList = array_keys($topicsSet);
+        sort($topicsList);
+        $refsList = array_keys($referencesSet);
+        sort($refsList);
+        $posList = array_keys($posSet);
+        sort($posList);
+
+        $filterOptions = [
+            'topics' => collect($topicsList),
+            'references' => collect($refsList),
+            'partsOfSpeech' => collect($posList),
+        ];
+
+        // 5. Build server-side filtered & paginated query (loads only 50/100/200 words per page!)
+        $qSearch = trim((string) $request->input('q', ''));
+        $qFreq = trim((string) $request->input('frequency', ''));
+        $qStatus = trim((string) $request->input('status', ''));
+        $qPos = trim((string) $request->input('pos', ''));
+        $qTopic = trim((string) $request->input('topic', ''));
+        $qRef = trim((string) $request->input('ref', ''));
+        $qLevel = trim((string) $request->input('level', ''));
+        $perPage = (int) $request->input('per_page', 50);
+        if (!in_array($perPage, [25, 50, 100, 200, 500, 1000], true)) {
+            $perPage = 50;
+        }
+
+        $wordsQuery = VocabWord::query()->where(function ($query) use ($userId) {
+            $query->whereHas('studyLogs', fn ($q) => $q->where('user_id', $userId))
+                ->orWhereHas('reviews', fn ($q) => $q->where('user_id', $userId));
+        });
+
+        if ($qSearch !== '') {
+            $like = '%' . $qSearch . '%';
+            $wordsQuery->where(function ($q) use ($like) {
+                $q->where('word', 'like', $like)
+                    ->orWhere('uk_phonetic', 'like', $like)
+                    ->orWhere('us_phonetic', 'like', $like)
+                    ->orWhereHas('properties', function ($pq) use ($like) {
+                        $pq->where('meaning', 'like', $like)
+                            ->orWhere('example_sentence', 'like', $like)
+                            ->orWhere('example_translation', 'like', $like)
+                            ->orWhere('topic', 'like', $like)
+                            ->orWhere('reference', 'like', $like);
+                    });
+            });
+        }
+
+        if ($qFreq !== '') {
+            if ($qFreq === 'unset') {
+                $wordsQuery->whereNull('frequency_level');
+            } else {
+                $wordsQuery->where('frequency_level', $qFreq);
+            }
+        }
+
+        if ($qStatus === 'mastered') {
+            $wordsQuery->whereIn('id', !empty($masteredWordIds) ? $masteredWordIds : [-1]);
+        } elseif ($qStatus === 'failed') {
+            $wordsQuery->whereIn('id', !empty($failedWordIds) ? $failedWordIds : [-1]);
+        } elseif ($qStatus === 'unreviewed') {
+            $wordsQuery->whereIn('id', !empty($unreviewedWordIds) ? $unreviewedWordIds : [-1]);
+        }
+
+        if ($qPos !== '') {
+            $wordsQuery->whereHas('properties', fn ($pq) => $pq->where('part_of_speech', $qPos));
+        }
+
+        if ($qTopic !== '') {
+            $wordsQuery->whereHas('properties', fn ($pq) => $pq->where('topic', $qTopic));
+        }
+
+        if ($qRef !== '') {
+            $wordsQuery->whereHas('properties', fn ($pq) => $pq->where('reference', $qRef));
+        }
+
+        if ($qLevel !== '' && isset($levelWordIdSets[$qLevel])) {
+            $lvIds = $levelWordIdSets[$qLevel];
+            $wordsQuery->whereIn('id', !empty($lvIds) ? $lvIds : [-1]);
+        }
+
+        $myWords = $wordsQuery->with([
+            'properties.stage',
+            'studyLogs' => fn ($query) => $query->where('user_id', $userId),
+            'reviews' => fn ($query) => $query->where('user_id', $userId)->orderBy('created_at', 'desc'),
+        ])->orderByRaw('CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END ASC')
+          ->orderBy('sort_order', 'asc')
+          ->orderBy('id', 'asc')
+          ->paginate($perPage)
+          ->withQueryString();
+
+        // Compute tracking metadata ONLY for the current page's words (50 rows!)
+        $nowDay = \Carbon\Carbon::now()->startOfDay();
+        foreach ($myWords as $w) {
+            $latestReview = $w->reviews->first();
             $w->total_reviews_count = $w->reviews->count();
 
-            // 2. Ngày bắt đầu học (ngày đầu tiên tiếp xúc: sớm nhất giữa study_log và review)
             $candidateDates = collect([
                 $w->studyLogs->min('created_at'),
                 $w->reviews->min('created_at'),
@@ -144,13 +316,11 @@ class VocabularyController extends Controller
                 : ($w->created_at ? \Carbon\Carbon::parse($w->created_at) : null);
             $w->first_learned_at = $firstLearnedAt;
 
-            // 3. Ngày cuối cùng ôn từ này
             $lastReviewedAt = $latestReview && $latestReview->created_at
                 ? \Carbon\Carbon::parse($latestReview->created_at)
                 : null;
             $w->last_reviewed_at = $lastReviewedAt;
 
-            // 4. Cảnh báo bao lâu rồi chưa ôn từ này
             if ($lastReviewedAt) {
                 $days = max(0, (int) $lastReviewedAt->copy()->startOfDay()->diffInDays($nowDay, false));
                 $w->days_since_last_review = $days;
@@ -181,75 +351,47 @@ class VocabularyController extends Controller
                 }
             }
 
-            $wordLevels = [];
-            foreach ($w->properties as $prop) {
-                if (!empty($prop->topic)) {
-                    $topicsSet->push($prop->topic);
-                }
-                if (!empty($prop->reference)) {
-                    $referencesSet->push($prop->reference);
-                    $refLower = mb_strtolower(trim($prop->reference), 'UTF-8');
-                    if (str_contains($refLower, 'tacb') || str_contains($refLower, 'cơ bản') || str_contains($refLower, 'co ban')) {
-                        $wordLevels[] = 'tacb';
-                    }
-                    if (str_contains($refLower, 'toeic')) {
-                        $wordLevels[] = 'toeic';
-                    }
-                    if (str_contains($refLower, 'ielts')) {
-                        $wordLevels[] = 'ielts';
-                    }
-                    if (str_contains($refLower, 'chuyên ngành') || str_contains($refLower, 'chuyen nganh') || str_contains($refLower, 'specialized') || preg_match('/\besp\b/u', $refLower)) {
-                        $wordLevels[] = 'specialized';
-                    }
-                }
-                if (!empty($prop->part_of_speech)) {
-                    $posSet->push($prop->part_of_speech);
-                }
-            }
-
-            $wordLevels = array_values(array_unique($wordLevels));
-            if (empty($wordLevels)) {
-                $otherLevelCount++;
-                $w->vocab_levels = ['other'];
-            } else {
-                foreach ($wordLevels as $lvKey) {
-                    $levelBreakdown[$lvKey]['count']++;
-                }
-                $w->vocab_levels = $wordLevels;
-            }
+            $w->vocab_levels = !empty($wordLevelsMap[$w->id])
+                ? array_keys($wordLevelsMap[$w->id])
+                : ['other'];
         }
 
-        krsort($monthlyTimeMap);
-        $monthlyTimeBreakdown = array_values($monthlyTimeMap);
-        $availableTimeYears = collect($monthlyTimeBreakdown)->pluck('year')->unique()->values()->all();
+        // Gắn trạng thái đã vào vòng lặp Spaced Repetition (SRS) cho các từ trên trang hiện tại
+        $pageWordIds = $myWords->pluck('id')->all();
+        $srsCountsByWord = !empty($pageWordIds)
+            ? \Illuminate\Support\Facades\DB::table('vocab_batch_session_items as i')
+                ->join('vocab_batch_sessions as s', 's.id', '=', 'i.batch_session_id')
+                ->where('s.user_id', $userId)
+                ->whereIn('i.word_id', $pageWordIds)
+                ->where('i.result', '!=', 'pending')
+                ->groupBy('i.word_id')
+                ->selectRaw('i.word_id, COUNT(*) as cnt')
+                ->pluck('cnt', 'word_id')
+            : collect();
 
-        $myVocabStats = [
-            'totalLearned' => $myWords->count(),
-            'masteredCount' => $masteredCount,
-            'needsReviewCount' => $needsReviewCount,
-            'totalStudyMinutes' => $totalStudyMinutes,
-            'totalStudyOnlyMinutes' => $totalStudyOnlyMinutes,
-            'totalReviewOnlyMinutes' => $totalReviewOnlyMinutes,
-            'monthlyTimeBreakdown' => $monthlyTimeBreakdown,
-            'availableTimeYears' => $availableTimeYears,
-            'levelBreakdown' => array_values($levelBreakdown),
-            'otherLevelCount' => $otherLevelCount,
+        foreach ($myWords as $w) {
+            $w->srs_attempts_count = (int) ($srsCountsByWord[$w->id] ?? 0);
+        }
+
+        $activeFilters = [
+            'q' => $qSearch,
+            'frequency' => $qFreq,
+            'status' => $qStatus,
+            'pos' => $qPos,
+            'topic' => $qTopic,
+            'ref' => $qRef,
+            'level' => $qLevel,
+            'per_page' => $perPage,
         ];
 
-        $filterOptions = [
-            'topics' => $topicsSet->unique()->sort()->values(),
-            'references' => $referencesSet->unique()->sort()->values(),
-            'partsOfSpeech' => $posSet->unique()->sort()->values(),
-        ];
-
-        // Keep $words alias for backwards compatibility
         $words = $myWords;
 
         return view('vocabularies.voca', compact(
             'words',
             'myWords',
             'myVocabStats',
-            'filterOptions'
+            'filterOptions',
+            'activeFilters'
         ));
     }
 
@@ -775,6 +917,9 @@ class VocabularyController extends Controller
         $primaryProperty = $activeWord->properties->firstWhere('is_primary', true)
             ?? $activeWord->properties->first();
 
+        // Spaced Repetition (SRS) & Batch Session history for this word
+        $wordSrsProfile = (new VocabBatchSessionController())->computeWordSrsProfile($userId, $activeWord->id);
+
         return view('vocabularies.show', compact(
             'activeWord',
             'stages',
@@ -785,7 +930,8 @@ class VocabularyController extends Controller
             'adminVersions',
             'currentUserVersion',
             'isAdminUser',
-            'primaryProperty'
+            'primaryProperty',
+            'wordSrsProfile'
         ));
     }
 

@@ -12,6 +12,7 @@ class VocabWord extends Model
     protected $table = 'vocab_words';
 
     protected $fillable = [
+        'sort_order',
         'word',
         'uk_phonetic',
         'us_phonetic',
@@ -21,6 +22,7 @@ class VocabWord extends Model
     ];
 
     protected $casts = [
+        'sort_order' => 'integer',
         'estimated_study_minutes' => 'integer',
     ];
 

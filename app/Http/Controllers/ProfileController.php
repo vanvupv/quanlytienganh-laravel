@@ -12,6 +12,8 @@ use App\Models\Grammar\GrammarCategory;
 use App\Models\Grammar\GrammarSectionReview;
 use App\Models\Vocabulary\VocabWord;
 use App\Models\UserAssessment;
+use App\Services\VocabularyExcelService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Collection;
 
@@ -746,6 +748,33 @@ class ProfileController extends Controller
         $notStartedRoadmapSteps = collect($customRoadmap)->where('status', 'not_started')->count();
         $roadmapProgressPct = $totalRoadmapSteps > 0 ? round(($completedRoadmapSteps / $totalRoadmapSteps) * 100) : 0;
 
+        // ─── GIAI ĐOẠN 1: Lịch trình chi tiết 24 buổi (12 tuần — 84 ngày) ───
+        $savedPhase1 = is_array($user->study_goal_config) && isset($user->study_goal_config['phase1_sessions']) && is_array($user->study_goal_config['phase1_sessions'])
+            ? $user->study_goal_config['phase1_sessions']
+            : [];
+
+        $phase1Sessions = collect($this->getPhase1ScheduleTemplate())->map(function ($item) use ($savedPhase1) {
+            $saved = $savedPhase1[$item['id']] ?? [];
+            $item['status'] = $saved['status'] ?? 'not_started';
+            $item['notes'] = $saved['notes'] ?? '';
+            return $item;
+        })->values()->all();
+
+        $phase1Stats = $this->computePhase1Stats($phase1Sessions);
+        $phase1StartDate = is_array($user->study_goal_config) && !empty($user->study_goal_config['phase1_start_date'])
+            ? $user->study_goal_config['phase1_start_date']
+            : date('Y-m-d');
+
+        // ─── LỘ TRÌNH THỰC TẾ (Import từ Excel) ───
+        $actualRoadmapLogs = is_array($user->study_goal_config) && isset($user->study_goal_config['phase1_actual_logs']) && is_array($user->study_goal_config['phase1_actual_logs'])
+            ? $user->study_goal_config['phase1_actual_logs']
+            : [];
+        $actualRoadmapMeta = [
+            'updated_at' => is_array($user->study_goal_config) ? ($user->study_goal_config['phase1_actual_updated_at'] ?? null) : null,
+            'filename' => is_array($user->study_goal_config) ? ($user->study_goal_config['phase1_actual_filename'] ?? null) : null,
+        ];
+        $actualRoadmapStats = $this->computeActualRoadmapStats($actualRoadmapLogs);
+
         return view('roadmap.index', compact(
             'user',
             'customRoadmap',
@@ -753,7 +782,515 @@ class ProfileController extends Controller
             'completedRoadmapSteps',
             'inProgressRoadmapSteps',
             'notStartedRoadmapSteps',
-            'roadmapProgressPct'
+            'roadmapProgressPct',
+            'phase1Sessions',
+            'phase1Stats',
+            'phase1StartDate',
+            'actualRoadmapLogs',
+            'actualRoadmapMeta',
+            'actualRoadmapStats'
         ));
+    }
+
+    /**
+     * AJAX Save Phase 1 start date on /roadmap.
+     */
+    public function updatePhase1StartDate(Request $request)
+    {
+        $user = auth()->user() ?? User::first();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Người dùng không tồn tại'], 404);
+        }
+
+        $validated = $request->validate([
+            'start_date' => 'required|date',
+        ]);
+
+        $config = is_array($user->study_goal_config) ? $user->study_goal_config : [];
+        $config['phase1_start_date'] = $validated['start_date'];
+        $user->study_goal_config = $config;
+        $user->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Đã lưu ngày bắt đầu & cập nhật ngày kết thúc dự kiến!',
+            'start_date' => $validated['start_date'],
+        ]);
+    }
+
+    /**
+     * AJAX Update status or notes of a Phase 1 session on /roadmap.
+     */
+    public function updatePhase1Session(Request $request)
+    {
+        $user = auth()->user() ?? User::first();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Người dùng không tồn tại'], 404);
+        }
+
+        $validated = $request->validate([
+            'session_id' => 'required|string|max:50',
+            'status' => 'nullable|in:not_started,in_progress,completed',
+            'notes' => 'nullable|string|max:500',
+        ]);
+
+        $config = is_array($user->study_goal_config) ? $user->study_goal_config : [];
+        $savedPhase1 = isset($config['phase1_sessions']) && is_array($config['phase1_sessions'])
+            ? $config['phase1_sessions']
+            : [];
+
+        $sessionId = $validated['session_id'];
+        $current = $savedPhase1[$sessionId] ?? ['status' => 'not_started', 'notes' => ''];
+
+        if ($request->has('status') && $validated['status'] !== null) {
+            $current['status'] = $validated['status'];
+        }
+        if ($request->has('notes')) {
+            $current['notes'] = (string) ($validated['notes'] ?? '');
+        }
+
+        $savedPhase1[$sessionId] = $current;
+        $config['phase1_sessions'] = $savedPhase1;
+
+        $user->study_goal_config = $config;
+        $user->save();
+
+        $phase1Sessions = collect($this->getPhase1ScheduleTemplate())->map(function ($item) use ($savedPhase1) {
+            $saved = $savedPhase1[$item['id']] ?? [];
+            $item['status'] = $saved['status'] ?? 'not_started';
+            $item['notes'] = $saved['notes'] ?? '';
+            return $item;
+        })->values()->all();
+
+        $stats = $this->computePhase1Stats($phase1Sessions);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Đã lưu tiến độ buổi học!',
+            'stats' => $stats,
+        ]);
+    }
+
+    /**
+     * Compute aggregate progress stats for Phase 1 sessions.
+     */
+    private function computePhase1Stats(array $sessions): array
+    {
+        $col = collect($sessions);
+        $total = $col->count();
+        $completed = $col->where('status', 'completed')->count();
+        $inProgress = $col->where('status', 'in_progress')->count();
+        $notStarted = $col->where('status', 'not_started')->count();
+        $completedHours = $col->where('status', 'completed')->sum('hours');
+        $completedExams = $col->where('status', 'completed')->sum('exams_count');
+        $pct = $total > 0 ? (int) round(($completed / $total) * 100) : 0;
+
+        return [
+            'total' => $total,
+            'completed' => $completed,
+            'in_progress' => $inProgress,
+            'not_started' => $notStarted,
+            'completed_hours' => $completedHours,
+            'total_hours' => $col->sum('hours'),
+            'completed_exams' => $completedExams,
+            'total_exams' => 100,
+            'pct' => $pct,
+        ];
+    }
+
+    /**
+     * Official 24-session (12-week) schedule for Phase 1:
+     * 2000 Vocabulary + 11 Grammar Topics + 100 TACB Exams (10+11+12).
+     */
+    private function getPhase1ScheduleTemplate(): array
+    {
+        return [
+            ['id' => 'p1_s1',  'week' => 1,  'session' => 1,  'stage' => 1, 'stage_label' => 'Chặng 1', 'hours' => 6, 'vocab' => '2h: V1 — Từ 1–300',                    'grammar' => '2h: Lượt 1 — CĐ 1–7',             'exam' => '2h: Đề 1–2',    'exams_count' => 2, 'cumulative_exams' => 2,   'milestone' => 'Khởi động Giai đoạn 1'],
+            ['id' => 'p1_s2',  'week' => 1,  'session' => 2,  'stage' => 1, 'stage_label' => 'Chặng 1', 'hours' => 6, 'vocab' => '2h: V1 — Từ 301–600',                  'grammar' => '2h: L1 CĐ 8–11 + L2 CĐ 1–4',      'exam' => '2h: Đề 3–4',    'exams_count' => 2, 'cumulative_exams' => 4,   'milestone' => 'Xong Ngữ pháp Lượt 1'],
+            ['id' => 'p1_s3',  'week' => 2,  'session' => 3,  'stage' => 1, 'stage_label' => 'Chặng 1', 'hours' => 6, 'vocab' => '2h: V1 — Từ 601–900',                  'grammar' => '2h: Lượt 2 — CĐ 5–11',            'exam' => '2h: Đề 5–6',    'exams_count' => 2, 'cumulative_exams' => 6,   'milestone' => 'Xong Ngữ pháp Lượt 2'],
+            ['id' => 'p1_s4',  'week' => 2,  'session' => 4,  'stage' => 1, 'stage_label' => 'Chặng 1', 'hours' => 6, 'vocab' => '2h: V1 — Từ 901–1200',                 'grammar' => '2h: Lượt 3 — CĐ 1–7',             'exam' => '2h: Đề 7–8',    'exams_count' => 2, 'cumulative_exams' => 8,   'milestone' => ''],
+            ['id' => 'p1_s5',  'week' => 3,  'session' => 5,  'stage' => 1, 'stage_label' => 'Chặng 1', 'hours' => 6, 'vocab' => '2h: V1 — Từ 1201–1500',                'grammar' => '1h: Lượt 3 — CĐ 8–11',            'exam' => '3h: Đề 9–11',   'exams_count' => 3, 'cumulative_exams' => 11,  'milestone' => 'Hoàn thành 100% Ngữ pháp (3 lượt)'],
+            ['id' => 'p1_s6',  'week' => 3,  'session' => 6,  'stage' => 1, 'stage_label' => 'Chặng 1', 'hours' => 6, 'vocab' => '2h: V1 — Từ 1501–1800',                'grammar' => 'Ôn qua chữa đề',                  'exam' => '4h: Đề 12–15',  'exams_count' => 4, 'cumulative_exams' => 15,  'milestone' => 'Bắt đầu dồn giờ sang Đề'],
+            ['id' => 'p1_s7',  'week' => 4,  'session' => 7,  'stage' => 2, 'stage_label' => 'Chặng 2', 'hours' => 6, 'vocab' => '2h: V1 — Từ 1801–2000 + lọc sai',      'grammar' => 'Ôn qua chữa đề',                  'exam' => '4h: Đề 16–19',  'exams_count' => 4, 'cumulative_exams' => 19,  'milestone' => 'Xong Từ vựng Vòng 1 (2000 từ)'],
+            ['id' => 'p1_s8',  'week' => 4,  'session' => 8,  'stage' => 2, 'stage_label' => 'Chặng 2', 'hours' => 6, 'vocab' => '2h: V2 — Lọc sai (~300 từ)',           'grammar' => 'Ôn qua chữa đề',                  'exam' => '4h: Đề 20–23',  'exams_count' => 4, 'cumulative_exams' => 23,  'milestone' => ''],
+            ['id' => 'p1_s9',  'week' => 5,  'session' => 9,  'stage' => 2, 'stage_label' => 'Chặng 2', 'hours' => 6, 'vocab' => '2h: V2 — Lọc sai (~300 từ)',           'grammar' => 'Ôn qua chữa đề',                  'exam' => '4h: Đề 24–27',  'exams_count' => 4, 'cumulative_exams' => 27,  'milestone' => ''],
+            ['id' => 'p1_s10', 'week' => 5,  'session' => 10, 'stage' => 2, 'stage_label' => 'Chặng 2', 'hours' => 6, 'vocab' => '2h: V2 — Lọc sai (~300–400 từ)',       'grammar' => 'Ôn qua chữa đề',                  'exam' => '4h: Đề 28–31',  'exams_count' => 4, 'cumulative_exams' => 31,  'milestone' => 'Xong Từ vựng Vòng 2'],
+            ['id' => 'p1_s11', 'week' => 6,  'session' => 11, 'stage' => 2, 'stage_label' => 'Chặng 2', 'hours' => 6, 'vocab' => '1h: V3 — Lọc sai (~200 từ)',           'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h: Đề 32–36',  'exams_count' => 5, 'cumulative_exams' => 36,  'milestone' => ''],
+            ['id' => 'p1_s12', 'week' => 6,  'session' => 12, 'stage' => 2, 'stage_label' => 'Chặng 2', 'hours' => 6, 'vocab' => '1h: V3 — Lọc sai (~200 từ)',           'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h: Đề 37–41',  'exams_count' => 5, 'cumulative_exams' => 41,  'milestone' => 'Hoàn thành 100% Từ vựng (3 vòng)'],
+            ['id' => 'p1_s13', 'week' => 7,  'session' => 13, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 42–46','exams_count' => 5, 'cumulative_exams' => 46,  'milestone' => 'Chặng nước rút Luyện đề'],
+            ['id' => 'p1_s14', 'week' => 7,  'session' => 14, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 47–51','exams_count' => 5, 'cumulative_exams' => 51,  'milestone' => 'Vượt mốc 50% kho đề'],
+            ['id' => 'p1_s15', 'week' => 8,  'session' => 15, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 52–56','exams_count' => 5, 'cumulative_exams' => 56,  'milestone' => ''],
+            ['id' => 'p1_s16', 'week' => 8,  'session' => 16, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 57–61','exams_count' => 5, 'cumulative_exams' => 61,  'milestone' => ''],
+            ['id' => 'p1_s17', 'week' => 9,  'session' => 17, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 62–66','exams_count' => 5, 'cumulative_exams' => 66,  'milestone' => ''],
+            ['id' => 'p1_s18', 'week' => 9,  'session' => 18, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 67–71','exams_count' => 5, 'cumulative_exams' => 71,  'milestone' => ''],
+            ['id' => 'p1_s19', 'week' => 10, 'session' => 19, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 72–76','exams_count' => 5, 'cumulative_exams' => 76,  'milestone' => 'Vượt mốc 75% kho đề'],
+            ['id' => 'p1_s20', 'week' => 10, 'session' => 20, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 77–81','exams_count' => 5, 'cumulative_exams' => 81,  'milestone' => ''],
+            ['id' => 'p1_s21', 'week' => 11, 'session' => 21, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 82–86','exams_count' => 5, 'cumulative_exams' => 86,  'milestone' => ''],
+            ['id' => 'p1_s22', 'week' => 11, 'session' => 22, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 87–91','exams_count' => 5, 'cumulative_exams' => 91,  'milestone' => ''],
+            ['id' => 'p1_s23', 'week' => 12, 'session' => 23, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '30p: Ôn nhanh 100 từ hay quên',        'grammar' => 'Ôn qua chữa đề',                  'exam' => '5h30: Đề 92–96','exams_count' => 5, 'cumulative_exams' => 96,  'milestone' => ''],
+            ['id' => 'p1_s24', 'week' => 12, 'session' => 24, 'stage' => 3, 'stage_label' => 'Chặng 3', 'hours' => 6, 'vocab' => '2h: Tổng kết từ vựng & lỗi sai GĐ1',   'grammar' => 'Tổng kết lỗi ngữ pháp cùng TV',   'exam' => '4h: Đề 97–100', 'exams_count' => 4, 'cumulative_exams' => 100, 'milestone' => 'HOÀN THÀNH GIAI ĐOẠN 1'],
+        ];
+    }
+
+    /**
+     * Download Excel (.xlsx) template for Actual Learning Roadmap (Lộ trình Thực tế).
+     */
+    public function downloadActualRoadmapTemplate(VocabularyExcelService $excelService)
+    {
+        $headers = [
+            'Ngày học',
+            'Buổi / Tuần',
+            'Số giờ học',
+            'Số từ vựng đã ôn',
+            'Chi tiết từ vựng',
+            'Ngữ pháp đã học',
+            'Số đề đã làm',
+            'Chi tiết đề thi',
+            'Trạng thái',
+            'Ghi chú',
+        ];
+
+        $sampleRows = [
+            [
+                '24/11/2026',
+                'Buổi 1 - Tuần 1',
+                6,
+                300,
+                'V1: Từ 1-300 (ghi từ và nghĩa, 30p/100 từ)',
+                'Lượt 1: CĐ 1-7 (chép lý thuyết trừ ví dụ)',
+                2,
+                'Đề 1 (8.0), Đề 2 (8.5)',
+                'Hoàn thành',
+                'Tập trung tốt, cần ôn lại câu điều kiện loại 3',
+            ],
+            [
+                '28/11/2026',
+                'Buổi 2 - Tuần 1',
+                5.5,
+                300,
+                'V1: Từ 301-600',
+                'Lượt 1: CĐ 8-11 + Lượt 2: CĐ 1-4',
+                2,
+                'Đề 3 (8.2), Đề 4 (8.8)',
+                'Hoàn thành',
+                'Làm đề nhanh hơn dự kiến ~10 phút',
+            ],
+        ];
+
+        $tmpFile = $excelService->buildXlsx($headers, $sampleRows, 'LoTrinhThucTe');
+        $filename = 'mau_lo_trinh_thuc_te_giai_doan_1.xlsx';
+
+        return response()->download($tmpFile, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend(true);
+    }
+
+    /**
+     * Export current Actual Learning Roadmap logs to Excel (.xlsx).
+     */
+    public function exportActualRoadmap(VocabularyExcelService $excelService)
+    {
+        $user = auth()->user() ?? User::first();
+        $logs = ($user && is_array($user->study_goal_config) && isset($user->study_goal_config['phase1_actual_logs']))
+            ? $user->study_goal_config['phase1_actual_logs']
+            : [];
+
+        $headers = [
+            'Ngày học',
+            'Buổi / Tuần',
+            'Số giờ học',
+            'Số từ vựng đã ôn',
+            'Chi tiết từ vựng',
+            'Ngữ pháp đã học',
+            'Số đề đã làm',
+            'Chi tiết đề thi',
+            'Trạng thái',
+            'Ghi chú',
+        ];
+
+        $rows = [];
+        foreach ($logs as $log) {
+            $rows[] = [
+                $log['study_date_display'] ?? ($log['study_date'] ?? ''),
+                $log['session_label'] ?? '',
+                $log['hours'] ?? 0,
+                $log['vocab_count'] ?? 0,
+                $log['vocab_detail'] ?? '',
+                $log['grammar_detail'] ?? '',
+                $log['exams_count'] ?? 0,
+                $log['exam_detail'] ?? '',
+                $log['status_label'] ?? 'Hoàn thành',
+                $log['notes'] ?? '',
+            ];
+        }
+
+        $tmpFile = $excelService->buildXlsx($headers, $rows, 'LoTrinhThucTe');
+        $filename = 'lo_trinh_thuc_te_' . date('Ymd_His') . '.xlsx';
+
+        return response()->download($tmpFile, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend(true);
+    }
+
+    /**
+     * Import Actual Learning Roadmap logs from uploaded Excel (.xlsx) or CSV (.csv).
+     */
+    public function importActualRoadmap(Request $request, VocabularyExcelService $excelService)
+    {
+        $user = auth()->user() ?? User::first();
+        if (!$user) {
+            return redirect()->route('roadmap.index', ['tab' => 'actual'])
+                ->with('actual_error', 'Không tìm thấy tài khoản người dùng.');
+        }
+
+        $request->validate([
+            'actual_excel_file' => 'required|file|max:5120',
+            'import_mode' => 'nullable|in:replace,append',
+        ], [
+            'actual_excel_file.required' => 'Vui lòng chọn file Excel (.xlsx) hoặc CSV (.csv) để tải lên.',
+            'actual_excel_file.max' => 'Dung lượng file không được vượt quá 5MB.',
+        ]);
+
+        $file = $request->file('actual_excel_file');
+        $ext = strtolower($file->getClientOriginalExtension());
+        if (!in_array($ext, ['xlsx', 'csv', 'txt'], true)) {
+            return redirect()->route('roadmap.index', ['tab' => 'actual'])
+                ->with('actual_error', 'Định dạng file không hỗ trợ. Vui lòng dùng file .xlsx hoặc .csv.');
+        }
+
+        try {
+            $rawRows = $excelService->parseFile($file->getRealPath(), $ext);
+        } catch (\Throwable $e) {
+            return redirect()->route('roadmap.index', ['tab' => 'actual'])
+                ->with('actual_error', 'Không thể đọc file Excel: ' . $e->getMessage());
+        }
+
+        if (count($rawRows) < 2) {
+            return redirect()->route('roadmap.index', ['tab' => 'actual'])
+                ->with('actual_error', 'File không có dữ liệu (cần ít nhất 1 dòng tiêu đề và 1 dòng dữ liệu).');
+        }
+
+        // Map headers flexibly (Vietnamese & English)
+        $headerRow = array_map(fn ($h) => mb_strtolower(trim((string) $h), 'UTF-8'), $rawRows[0]);
+        $colMap = [
+            'study_date'     => null,
+            'session_label'  => null,
+            'hours'          => null,
+            'vocab_count'    => null,
+            'vocab_detail'   => null,
+            'grammar_detail' => null,
+            'exams_count'    => null,
+            'exam_detail'    => null,
+            'status'         => null,
+            'notes'          => null,
+        ];
+
+        foreach ($headerRow as $idx => $h) {
+            if ($colMap['study_date'] === null && (str_contains($h, 'ngày') || str_contains($h, 'ngay') || str_contains($h, 'date'))) {
+                $colMap['study_date'] = $idx;
+            } elseif ($colMap['session_label'] === null && (str_contains($h, 'buổi') || str_contains($h, 'buoi') || str_contains($h, 'tuần') || str_contains($h, 'session'))) {
+                $colMap['session_label'] = $idx;
+            } elseif ($colMap['hours'] === null && (str_contains($h, 'giờ') || str_contains($h, 'gio') || str_contains($h, 'hour') || str_contains($h, 'thời lượng'))) {
+                $colMap['hours'] = $idx;
+            } elseif ($colMap['vocab_count'] === null && (str_contains($h, 'số từ') || str_contains($h, 'so tu') || str_contains($h, 'vocab_count'))) {
+                $colMap['vocab_count'] = $idx;
+            } elseif ($colMap['vocab_detail'] === null && (str_contains($h, 'từ vựng') || str_contains($h, 'tu vung') || str_contains($h, 'vocab'))) {
+                $colMap['vocab_detail'] = $idx;
+            } elseif ($colMap['grammar_detail'] === null && (str_contains($h, 'ngữ pháp') || str_contains($h, 'ngu phap') || str_contains($h, 'grammar'))) {
+                $colMap['grammar_detail'] = $idx;
+            } elseif ($colMap['exams_count'] === null && (str_contains($h, 'số đề') || str_contains($h, 'so de') || str_contains($h, 'exam_count'))) {
+                $colMap['exams_count'] = $idx;
+            } elseif ($colMap['exam_detail'] === null && (str_contains($h, 'đề thi') || str_contains($h, 'de thi') || str_contains($h, 'exam') || str_contains($h, 'chi tiết đề'))) {
+                $colMap['exam_detail'] = $idx;
+            } elseif ($colMap['status'] === null && (str_contains($h, 'trạng thái') || str_contains($h, 'trang thai') || str_contains($h, 'status'))) {
+                $colMap['status'] = $idx;
+            } elseif ($colMap['notes'] === null && (str_contains($h, 'ghi chú') || str_contains($h, 'ghi chu') || str_contains($h, 'note'))) {
+                $colMap['notes'] = $idx;
+            }
+        }
+
+        // Fallback to standard template column positions if headers weren't matched
+        $defaults = [
+            'study_date' => 0, 'session_label' => 1, 'hours' => 2,
+            'vocab_count' => 3, 'vocab_detail' => 4, 'grammar_detail' => 5,
+            'exams_count' => 6, 'exam_detail' => 7, 'status' => 8, 'notes' => 9,
+        ];
+        foreach ($defaults as $k => $pos) {
+            if ($colMap[$k] === null && isset($headerRow[$pos])) {
+                $colMap[$k] = $pos;
+            }
+        }
+
+        $parsedLogs = [];
+        for ($r = 1; $r < count($rawRows); $r++) {
+            $row = $rawRows[$r];
+            // Skip completely empty rows
+            $nonEmpty = array_filter($row, fn ($v) => trim((string) $v) !== '');
+            if (count($nonEmpty) === 0) {
+                continue;
+            }
+
+            $get = fn (string $key) => ($colMap[$key] !== null && isset($row[$colMap[$key]])) ? trim((string) $row[$colMap[$key]]) : '';
+
+            $rawDate = $get('study_date');
+            $normalizedDate = $this->normalizeExcelDate($rawDate);
+
+            $hoursRaw = str_replace(',', '.', $get('hours'));
+            $hours = is_numeric($hoursRaw) ? round((float) $hoursRaw, 2) : 0;
+
+            $vocabCountRaw = preg_replace('/[^\d]/', '', $get('vocab_count'));
+            $vocabCount = $vocabCountRaw !== '' ? (int) $vocabCountRaw : 0;
+
+            $examsCountRaw = preg_replace('/[^\d]/', '', $get('exams_count'));
+            $examsCount = $examsCountRaw !== '' ? (int) $examsCountRaw : 0;
+
+            $rawStatus = mb_strtolower($get('status'), 'UTF-8');
+            if (str_contains($rawStatus, 'đang') || str_contains($rawStatus, 'dang') || str_contains($rawStatus, 'progress')) {
+                $statusKey = 'in_progress';
+                $statusLabel = 'Đang học';
+            } elseif (str_contains($rawStatus, 'chưa') || str_contains($rawStatus, 'chua') || str_contains($rawStatus, 'not') || str_contains($rawStatus, 'hủy')) {
+                $statusKey = 'not_started';
+                $statusLabel = $get('status') ?: 'Chưa đạt';
+            } else {
+                $statusKey = 'completed';
+                $statusLabel = $get('status') ?: 'Hoàn thành';
+            }
+
+            $parsedLogs[] = [
+                'study_date'         => $normalizedDate['iso'],
+                'study_date_display' => $normalizedDate['display'],
+                'session_label'      => $get('session_label') ?: ('Buổi ' . (count($parsedLogs) + 1)),
+                'hours'              => $hours,
+                'vocab_count'        => $vocabCount,
+                'vocab_detail'       => $get('vocab_detail'),
+                'grammar_detail'     => $get('grammar_detail'),
+                'exams_count'        => $examsCount,
+                'exam_detail'        => $get('exam_detail'),
+                'status'             => $statusKey,
+                'status_label'       => $statusLabel,
+                'notes'              => $get('notes'),
+            ];
+        }
+
+        if (count($parsedLogs) === 0) {
+            return redirect()->route('roadmap.index', ['tab' => 'actual'])
+                ->with('actual_error', 'Không tìm thấy dòng dữ liệu hợp lệ nào trong file Excel.');
+        }
+
+        $config = is_array($user->study_goal_config) ? $user->study_goal_config : [];
+        $mode = $request->input('import_mode', 'replace');
+
+        if ($mode === 'append' && isset($config['phase1_actual_logs']) && is_array($config['phase1_actual_logs'])) {
+            $finalLogs = array_merge($config['phase1_actual_logs'], $parsedLogs);
+        } else {
+            $finalLogs = $parsedLogs;
+        }
+
+        $config['phase1_actual_logs'] = $finalLogs;
+        $config['phase1_actual_updated_at'] = Carbon::now()->format('d/m/Y H:i');
+        $config['phase1_actual_filename'] = $file->getClientOriginalName();
+
+        $user->study_goal_config = $config;
+        $user->save();
+
+        return redirect()->route('roadmap.index', ['tab' => 'actual'])
+            ->with('actual_success', 'Đã nhập thành công ' . count($parsedLogs) . ' buổi vào Lộ trình Thực tế từ file "' . $file->getClientOriginalName() . '"!');
+    }
+
+    /**
+     * Clear all imported Actual Learning Roadmap logs.
+     */
+    public function clearActualRoadmap()
+    {
+        $user = auth()->user() ?? User::first();
+        if ($user && is_array($user->study_goal_config)) {
+            $config = $user->study_goal_config;
+            unset($config['phase1_actual_logs'], $config['phase1_actual_updated_at'], $config['phase1_actual_filename']);
+            $user->study_goal_config = $config;
+            $user->save();
+        }
+
+        return redirect()->route('roadmap.index', ['tab' => 'actual'])
+            ->with('actual_success', 'Đã xóa dữ liệu Lộ trình Thực tế.');
+    }
+
+    /**
+     * Compute aggregate statistics comparing Actual Logs vs. Planned Phase 1.
+     */
+    private function computeActualRoadmapStats(array $logs): array
+    {
+        $col = collect($logs);
+        $totalSessions = $col->count();
+        $completedSessions = $col->where('status', 'completed')->count();
+        $totalHours = round((float) $col->sum('hours'), 1);
+        $totalVocab = (int) $col->sum('vocab_count');
+        $totalExams = (int) $col->sum('exams_count');
+
+        $avgHoursPerSession = $totalSessions > 0 ? round($totalHours / $totalSessions, 1) : 0;
+        $avgExamsPerSession = $totalSessions > 0 ? round($totalExams / $totalSessions, 1) : 0;
+
+        $hoursPct = min(100, (int) round(($totalHours / 144) * 100));
+        $examsPct = min(100, (int) round(($totalExams / 100) * 100));
+        $sessionsPct = min(100, (int) round(($totalSessions / 24) * 100));
+
+        // Compare actual hours/session & exams vs planned baseline (6h/session, 100 exams/24 sessions)
+        $paceStatus = 'Chưa có dữ liệu';
+        if ($totalSessions > 0) {
+            if ($avgHoursPerSession >= 6) {
+                $paceStatus = 'Đúng / Vượt định mức giờ (' . $avgHoursPerSession . 'h/buổi)';
+            } elseif ($avgHoursPerSession >= 4.5) {
+                $paceStatus = 'Ổn định (' . $avgHoursPerSession . 'h/buổi)';
+            } else {
+                $paceStatus = 'Cần tăng thời lượng (' . $avgHoursPerSession . 'h/buổi < 6h)';
+            }
+        }
+
+        return [
+            'total_sessions'       => $totalSessions,
+            'completed_sessions'   => $completedSessions,
+            'total_hours'          => $totalHours,
+            'total_vocab'          => $totalVocab,
+            'total_exams'          => $totalExams,
+            'avg_hours_session'    => $avgHoursPerSession,
+            'avg_exams_session'    => $avgExamsPerSession,
+            'hours_pct'            => $hoursPct,
+            'exams_pct'            => $examsPct,
+            'sessions_pct'         => $sessionsPct,
+            'pace_status'          => $paceStatus,
+        ];
+    }
+
+    /**
+     * Normalize Excel serial numbers or text dates (dd/mm/yyyy, yyyy-mm-dd) to display + ISO.
+     */
+    private function normalizeExcelDate(string $raw): array
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return ['iso' => '', 'display' => '—'];
+        }
+
+        // Excel serial date (e.g. 46350)
+        if (is_numeric($raw) && (float) $raw > 25000 && (float) $raw < 70000) {
+            $dt = Carbon::create(1899, 12, 30)->addDays((int) round((float) $raw));
+            return ['iso' => $dt->format('Y-m-d'), 'display' => $dt->format('d/m/Y')];
+        }
+
+        // dd/mm/yyyy or dd-mm-yyyy
+        if (preg_match('/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/', $raw, $m)) {
+            try {
+                $dt = Carbon::createFromDate((int) $m[3], (int) $m[2], (int) $m[1]);
+                return ['iso' => $dt->format('Y-m-d'), 'display' => $dt->format('d/m/Y')];
+            } catch (\Throwable $e) {
+            }
+        }
+
+        // yyyy-mm-dd
+        try {
+            $dt = Carbon::parse($raw);
+            return ['iso' => $dt->format('Y-m-d'), 'display' => $dt->format('d/m/Y')];
+        } catch (\Throwable $e) {
+            return ['iso' => '', 'display' => $raw];
+        }
     }
 }

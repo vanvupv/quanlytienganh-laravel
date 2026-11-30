@@ -85,6 +85,24 @@
                     <a href="{{ route('grammar.lessons.review', $lesson->id) }}" class="btn btn-success fw-bold py-2.5 shadow-sm d-flex align-items-center justify-content-center gap-2" style="border-radius: 10px; background-color: #10b981; border-color: #10b981; color: white; text-decoration: none; font-size: 14px;">
                       🔄 Vào Ôn Tập & Củng Cố
                     </a>
+
+                    <div class="d-flex flex-wrap gap-1.5">
+                      <a href="{{ route('grammar.lessons.review', ['id' => $lesson->id, 'mode' => 'copy_diff']) }}"
+                         class="btn btn-sm btn-outline-success fw-semibold flex-fill"
+                         style="border-radius: 8px; font-size: 11.5px; text-decoration: none;">
+                        ✍️ Chép & Đối chiếu
+                      </a>
+                      <a href="{{ route('grammar.lessons.review', ['id' => $lesson->id, 'mode' => 'structured_recall']) }}"
+                         class="btn btn-sm btn-outline-primary fw-semibold flex-fill"
+                         style="border-radius: 8px; font-size: 11.5px; text-decoration: none;">
+                        📋 Tái hiện mẫu
+                      </a>
+                      <a href="{{ route('grammar.lessons.review', ['id' => $lesson->id, 'mode' => 'custom']) }}"
+                         class="btn btn-sm btn-outline-dark fw-semibold flex-fill"
+                         style="border-radius: 8px; font-size: 11.5px; text-decoration: none;">
+                        🛠️ Tùy chỉnh ({{ $lesson->customReviewMethods->count() }})
+                      </a>
+                    </div>
                     
                     @if($lesson->reviews->count() > 0)
                       @php
@@ -101,14 +119,86 @@
                   </div>
 
 
-                  <!-- Quá trình học & Hoàn thành bài học -->
-                  <div class="d-flex flex-column gap-2 mb-3 mt-3">
+                  <!-- Checklist 3 Điều Kiện Qua Bài (Cần 2/3) -->
+                  @php
+                    $cc = $completionCriteria ?? $lesson->evaluateCompletionCriteria();
+                    $cond1Met = (bool) ($cc['cond1_content'] ?? false);
+                    $cond1Explicit = (bool) ($cc['cond1_explicit'] ?? false);
+                    $cond2Met = (bool) ($cc['cond2_review'] ?? false);
+                    $cond3Met = (bool) ($cc['cond3_exercise'] ?? false);
+                    $metCount = (int) ($cc['met_count'] ?? 0);
+                    $isPassed = (bool) ($cc['is_passed'] ?? false);
+                  @endphp
+                  <div class="p-3 rounded-3 mb-3 mt-3 text-start" id="completionCriteriaBox"
+                       style="background: {{ $isPassed ? '#f0fdf4' : '#f8fafc' }}; border: 1px solid {{ $isPassed ? '#86efac' : '#e2e8f0' }};">
+                    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                      <span class="fw-bold text-dark" style="font-size: 13px;">🎯 Điều kiện hoàn thành bài (cần 2/3)</span>
+                      <span id="criteriaSummaryBadge"
+                            class="badge rounded-pill px-2.5 py-1 fw-bold"
+                            style="font-size: 11.5px; background: {{ $isPassed ? '#dcfce7' : '#eff6ff' }}; color: {{ $isPassed ? '#15803d' : '#1d4ed8' }};">
+                        {{ $isPassed ? '✓ Đã qua bài' : 'Đang học' }} ({{ $metCount }}/3)
+                      </span>
+                    </div>
+
+                    <div class="d-flex flex-column gap-2">
+                      <!-- ĐK 1: Xác nhận học hết kiến thức trong phần content -->
+                      <div class="d-flex justify-content-between align-items-center gap-2 p-2 rounded-2 bg-white border" style="border-color: #e2e8f0 !important;">
+                        <div class="small" style="line-height: 1.35;">
+                          <span id="iconCond1">{{ $cond1Met ? '✅' : '⬜' }}</span>
+                          <strong class="text-dark">1. Học hết kiến thức Content</strong>
+                          <div class="text-muted" style="font-size: 11px;">Xác nhận đã nắm hết khối lượng kiến thức lý thuyết</div>
+                        </div>
+                        <button type="button"
+                                class="btn btn-sm {{ $cond1Explicit ? 'btn-success' : 'btn-outline-primary' }} fw-semibold px-2.5 py-1 flex-shrink-0 js-toggle-criterion"
+                                data-key="content_completed"
+                                data-active="{{ $cond1Explicit ? '1' : '0' }}"
+                                style="border-radius: 7px; font-size: 11.5px;">
+                          {{ $cond1Explicit ? 'Đã xác nhận' : 'Xác nhận' }}
+                        </button>
+                      </div>
+
+                      <!-- ĐK 2: Chép / Ôn lại 1-2 lần đạt >= 80% -->
+                      <div class="d-flex justify-content-between align-items-center gap-2 p-2 rounded-2 bg-white border" style="border-color: #e2e8f0 !important;">
+                        <div class="small" style="line-height: 1.35;">
+                          <span id="iconCond2">{{ $cond2Met ? '✅' : '⬜' }}</span>
+                          <strong class="text-dark">2. Chép / Ôn tập đạt ≥ {{ $cc['cond2_threshold'] ?? 80 }}%</strong>
+                          <div class="text-muted" style="font-size: 11px;">
+                            @if($cond2Met)
+                              Đã đạt {{ $cc['cond2_passed_count'] }} lần · Cao nhất: <strong class="text-success">{{ $cc['cond2_best_score'] }}đ</strong>
+                            @else
+                              Chưa có lượt ôn đạt ≥ {{ $cc['cond2_threshold'] ?? 80 }}% (tự động cập nhật khi ôn)
+                            @endif
+                          </div>
+                        </div>
+                        <span class="badge rounded-pill px-2 py-1 fw-bold flex-shrink-0"
+                              style="font-size: 11px; background: {{ $cond2Met ? '#dcfce7' : '#f1f5f9' }}; color: {{ $cond2Met ? '#15803d' : '#64748b' }};">
+                          {{ $cond2Met ? 'Đạt' : 'Chưa đạt' }}
+                        </span>
+                      </div>
+
+                      <!-- ĐK 3: Làm bài tập ngữ pháp (Tùy chọn) -->
+                      <div class="d-flex justify-content-between align-items-center gap-2 p-2 rounded-2 bg-white border" style="border-color: #e2e8f0 !important;">
+                        <div class="small" style="line-height: 1.35;">
+                          <span id="iconCond3">{{ $cond3Met ? '✅' : '⬜' }}</span>
+                          <strong class="text-dark">3. Làm bài tập ngữ pháp</strong>
+                          <span class="badge bg-light text-muted border ms-1" style="font-size: 10px;">Tùy chọn</span>
+                          <div class="text-muted" style="font-size: 11px;">Nếu đã làm bài tập thì xác nhận đạt điều kiện này</div>
+                        </div>
+                        <button type="button"
+                                class="btn btn-sm {{ $cond3Met ? 'btn-success' : 'btn-outline-primary' }} fw-semibold px-2.5 py-1 flex-shrink-0 js-toggle-criterion"
+                                data-key="exercise_completed"
+                                data-active="{{ $cond3Met ? '1' : '0' }}"
+                                style="border-radius: 7px; font-size: 11.5px;">
+                          {{ $cond3Met ? 'Đã làm' : 'Xác nhận' }}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Quá trình học & Reset -->
+                  <div class="d-flex flex-column gap-2 mb-3">
                     <button type="button" class="btn btn-outline-primary fw-bold py-2 d-flex align-items-center justify-content-center gap-2" id="btnLearningProcess" data-bs-toggle="modal" data-bs-target="#learningProcessModal" style="border-radius: 10px; font-size: 13.5px;">
                       📅 Quá trình học
-                    </button>
-                    
-                    <button type="button" class="btn {{ $isCompleted ? 'btn-success' : 'btn-secondary' }} fw-bold py-2.5 d-flex align-items-center justify-content-center gap-2 shadow-sm" id="btnCompleteLesson" style="border-radius: 10px; font-size: 14px; {{ $isCompleted ? 'cursor: not-allowed;' : '' }}" {{ $isCompleted ? 'disabled' : '' }}>
-                      🎓 <span id="btnCompleteText">{{ $isCompleted ? '✓ Đã Hoàn Thành Bài Học' : 'Hoàn Thành Bài Học' }}</span>
                     </button>
 
                     <button type="button" class="btn btn-outline-danger fw-bold py-2 d-flex align-items-center justify-content-center gap-2" id="btnResetProgress" style="border-radius: 10px; font-size: 13.5px;">
@@ -198,12 +288,34 @@
               <!-- Cột phải: Nội dung chính (col-lg-8) -->
               <div class="col-lg-8">
                 <div class="card border-0 shadow-sm p-4 mb-4" style="border-radius: 16px; position: relative; min-height: 450px;">
-                  <div class="d-flex justify-content-between align-items-center mb-4 border-bottom pb-3">
-                    <h2 class="fw-bold text-primary mb-0" style="font-size: 22px; text-align: left;">
-                      📖 {{ $lesson->title }}
-                    </h2>
+                  <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-3 flex-wrap gap-2">
+                    <div>
+                      <h2 class="fw-bold text-primary mb-1" style="font-size: 22px; text-align: left;">
+                        📖 {{ $lesson->title }}
+                      </h2>
+                      @php
+                        $verMeta = $activeVersionMeta ?? ['source' => 'admin', 'label' => 'Bản chuẩn Admin'];
+                        $totalHistoryCount = ($userVersions ?? collect())->count() + (($isAdminUser ?? false) ? ($adminVersions ?? collect())->count() : 0);
+                      @endphp
+                      <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <span class="badge rounded-pill px-2.5 py-1 fw-semibold"
+                              style="font-size: 11.5px; background: {{ $verMeta['source'] === 'user' ? '#eff6ff' : '#ecfdf5' }}; color: {{ $verMeta['source'] === 'user' ? '#1d4ed8' : '#047857' }}; border: 1px solid {{ $verMeta['source'] === 'user' ? '#bfdbfe' : '#a7f3d0' }};">
+                          {{ $verMeta['source'] === 'user' ? '✏️' : '🛡️' }} {{ $verMeta['label'] }}
+                        </span>
+                        @if(!empty($verMeta['change_note']))
+                          <span class="text-muted small" style="font-size: 12px;">· {{ $verMeta['change_note'] }}</span>
+                        @endif
+                      </div>
+                    </div>
                     @if($isHtmlFormat)
-                      <div class="d-flex align-items-center gap-2">
+                      <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <button type="button"
+                                class="btn btn-sm btn-light border fw-semibold px-3 py-1.5"
+                                data-bs-toggle="modal"
+                                data-bs-target="#lessonVersionHistoryModal"
+                                style="border-radius: 8px; font-size: 12.5px;">
+                          🕘 Lịch sử phiên bản ({{ $totalHistoryCount }})
+                        </button>
                         <button type="button" class="btn btn-sm btn-outline-secondary fw-bold px-3 py-1.5" id="btnToggleEdit" style="border-radius: 8px;">
                           ✍️ Chế độ Biên tập
                         </button>
@@ -213,6 +325,38 @@
                       </div>
                     @endif
                   </div>
+
+                  @if($isHtmlFormat)
+                    <!-- Thanh tùy chọn lưu phiên bản (chỉ hiện khi bật Chế độ Biên tập) -->
+                    <div id="editVersionOptionsBar" class="p-3 mb-3 rounded-3 d-none" style="background: #f8fafc; border: 1px solid #cbd5e1;">
+                      <div class="row g-2 align-items-center">
+                        <div class="col-md-{{ ($isAdminUser ?? false) ? '7' : '12' }}">
+                          <input type="text"
+                                 id="lessonChangeNoteInput"
+                                 class="form-control form-control-sm"
+                                 placeholder="Ghi chú thay đổi cho phiên bản mới (vd: Thêm bảng so sánh, bổ sung ngoại lệ...)"
+                                 maxlength="255"
+                                 style="border-radius: 8px; font-size: 12.5px;">
+                        </div>
+                        @if($isAdminUser ?? false)
+                          <div class="col-md-5 text-start text-md-end">
+                            <label class="d-inline-flex align-items-center gap-2 small fw-bold mb-0 px-2.5 py-1.5 rounded-2"
+                                   style="background: #ecfdf5; border: 1px solid #86efac; color: #065f46; cursor: pointer;">
+                              <input type="checkbox" id="chkSaveAsAdminBase" class="form-check-input m-0">
+                              <span>🛡️ Lưu vào Bản gốc Admin</span>
+                            </label>
+                          </div>
+                        @endif
+                      </div>
+                      <div class="small text-muted mt-1.5 text-start" style="font-size: 11.5px;">
+                        @if($isAdminUser ?? false)
+                          Mặc định lưu thành <strong>Bản cá nhân</strong> của bạn. Tích chọn <strong>Lưu vào Bản gốc Admin</strong> để cập nhật bản chuẩn toàn hệ thống (chỉ Admin có quyền này).
+                        @else
+                          Mọi chỉnh sửa của bạn sẽ được lưu thành <strong>Phiên bản cá nhân</strong> riêng, không ảnh hưởng đến Bản gốc Admin.
+                        @endif
+                      </div>
+                    </div>
+                  @endif
 
                   @if($isHtmlFormat)
                     <div class="row g-4">
@@ -1330,6 +1474,10 @@
 
           const htmlContent = JSON.stringify(sectionsData);
           const url = "{{ route('grammar.lesson.save-html', $lesson->id) }}";
+          const changeNoteInput = document.getElementById('lessonChangeNoteInput');
+          const chkSaveAsAdmin = document.getElementById('chkSaveAsAdminBase');
+          const changeNote = changeNoteInput ? changeNoteInput.value.trim() : '';
+          const saveAsAdmin = chkSaveAsAdmin ? chkSaveAsAdmin.checked : false;
 
           btnSaveHtml.innerHTML = '⏳ Đang lưu...';
           btnSaveHtml.disabled = true;
@@ -1341,7 +1489,9 @@
               'X-CSRF-TOKEN': "{{ csrf_token() }}"
             },
             body: JSON.stringify({
-              html_content: htmlContent
+              html_content: htmlContent,
+              change_note: changeNote,
+              save_as_admin: saveAsAdmin
             })
           })
           .then(response => response.json())
@@ -1641,4 +1791,225 @@
       </div>
     </div>
   @endif
+
+  <!-- [MỚI] Modal Lịch sử Phiên bản Giáo trình (Phân quyền Admin / Cá nhân) -->
+  <div class="modal fade" id="lessonVersionHistoryModal" tabindex="-1" aria-labelledby="lessonVersionHistoryModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+      <div class="modal-content border-0 shadow-lg" style="border-radius: 18px; overflow: hidden;">
+        <div class="modal-header border-bottom px-4 py-3" style="background: #f8fafc;">
+          <div>
+            <h5 class="modal-title fw-bold text-dark mb-0 d-flex align-items-center gap-2" id="lessonVersionHistoryModalLabel" style="font-size: 17px;">
+              <span>🕘</span>
+              <span>Lịch Sử Phiên Bản Giáo Trình</span>
+            </h5>
+            <small class="text-muted">{{ $lesson->title }}</small>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body p-4 text-start">
+          @if($isAdminUser ?? false)
+            <!-- Admin sees 2 tabs: Admin Base Versions + Personal Versions -->
+            <ul class="nav nav-pills mb-3 gap-2" id="grammarVersionTabs" role="tablist">
+              <li class="nav-item" role="presentation">
+                <button class="nav-link active fw-semibold" id="tab-admin-ver" data-bs-toggle="pill" data-bs-target="#pane-admin-ver" type="button" role="tab" style="border-radius: 10px; font-size: 13px;">
+                  🛡️ Bản gốc Admin ({{ ($adminVersions ?? collect())->count() }})
+                </button>
+              </li>
+              <li class="nav-item" role="presentation">
+                <button class="nav-link fw-semibold" id="tab-user-ver" data-bs-toggle="pill" data-bs-target="#pane-user-ver" type="button" role="tab" style="border-radius: 10px; font-size: 13px;">
+                  👤 Bản cá nhân của tôi ({{ ($userVersions ?? collect())->count() }})
+                </button>
+              </li>
+            </ul>
+
+            <div class="tab-content">
+              <!-- Pane 1: Admin Versions (ONLY rendered for Admin) -->
+              <div class="tab-pane fade show active" id="pane-admin-ver" role="tabpanel">
+                <div class="alert alert-success py-2 px-3 small mb-3" style="border-radius: 10px;">
+                  🛡️ <strong>Quyền riêng của Admin:</strong> Chỉ Admin mới xem được lịch sử thay đổi và khôi phục Bản gốc Admin.
+                </div>
+                @forelse(($adminVersions ?? collect()) as $av)
+                  <div class="p-3 rounded-3 mb-2 d-flex justify-content-between align-items-center flex-wrap gap-2"
+                       style="background: {{ $av->is_current ? '#f0fdf4' : '#ffffff' }}; border: 1px solid {{ $av->is_current ? '#86efac' : '#e2e8f0' }};">
+                    <div>
+                      <div class="d-flex align-items-center gap-2 mb-0.5">
+                        <span class="fw-bold text-dark" style="font-size: 14px;">Admin v{{ $av->version_number }}</span>
+                        @if($av->is_current)
+                          <span class="badge rounded-pill bg-success" style="font-size: 10.5px;">Bản gốc hiện hành</span>
+                        @endif
+                      </div>
+                      <div class="small text-secondary">{{ $av->change_note ?: 'Cập nhật nội dung chuẩn' }}</div>
+                      <div class="text-muted" style="font-size: 11.5px;">
+                        {{ $av->created_at?->format('H:i - d/m/Y') }}
+                        @if($av->user) · bởi <strong>{{ $av->user->name }}</strong> @endif
+                      </div>
+                    </div>
+                    @if(!$av->is_current)
+                      <form action="{{ route('grammar.lesson.versions.restore', [$lesson->id, $av->id]) }}" method="POST" onsubmit="return confirm('Khôi phục Bản gốc Admin về v{{ $av->version_number }}?');">
+                        @csrf
+                        <button type="submit" class="btn btn-sm btn-outline-success fw-semibold" style="border-radius: 8px; font-size: 12px;">
+                          ↺ Khôi phục bản này
+                        </button>
+                      </form>
+                    @endif
+                  </div>
+                @empty
+                  <div class="text-center py-4 text-muted small rounded-3" style="background: #f8fafc; border: 1px dashed #cbd5e1;">
+                    Chưa có lịch sử chỉnh sửa Bản gốc Admin nào (đang dùng nội dung gốc ban đầu).
+                  </div>
+                @endforelse
+              </div>
+
+              <!-- Pane 2: Admin's own personal versions -->
+              <div class="tab-pane fade" id="pane-user-ver" role="tabpanel">
+                @if(($activeVersionMeta['source'] ?? 'admin') === 'user')
+                  <div class="d-flex justify-content-between align-items-center p-2.5 mb-3 rounded-3" style="background: #eff6ff; border: 1px solid #bfdbfe;">
+                    <span class="small text-primary fw-semibold">Bạn đang xem Bản cá nhân của mình.</span>
+                    <form action="{{ route('grammar.lesson.versions.reset-admin', $lesson->id) }}" method="POST">
+                      @csrf
+                      <button type="submit" class="btn btn-sm btn-primary fw-semibold" style="border-radius: 8px; font-size: 12px;">
+                        🔄 Dùng lại Bản gốc Admin
+                      </button>
+                    </form>
+                  </div>
+                @endif
+                @forelse(($userVersions ?? collect()) as $uv)
+                  <div class="p-3 rounded-3 mb-2 d-flex justify-content-between align-items-center flex-wrap gap-2"
+                       style="background: {{ $uv->is_current ? '#eff6ff' : '#ffffff' }}; border: 1px solid {{ $uv->is_current ? '#93c5fd' : '#e2e8f0' }};">
+                    <div>
+                      <div class="d-flex align-items-center gap-2 mb-0.5">
+                        <span class="fw-bold text-dark" style="font-size: 14px;">Bản cá nhân v{{ $uv->version_number }}</span>
+                        @if($uv->is_current)
+                          <span class="badge rounded-pill bg-primary" style="font-size: 10.5px;">Đang hiển thị</span>
+                        @endif
+                      </div>
+                      <div class="small text-secondary">{{ $uv->change_note ?: 'Tùy chỉnh cá nhân' }}</div>
+                      <div class="text-muted" style="font-size: 11.5px;">{{ $uv->created_at?->format('H:i - d/m/Y') }}</div>
+                    </div>
+                    @if(!$uv->is_current)
+                      <form action="{{ route('grammar.lesson.versions.restore', [$lesson->id, $uv->id]) }}" method="POST">
+                        @csrf
+                        <button type="submit" class="btn btn-sm btn-outline-primary fw-semibold" style="border-radius: 8px; font-size: 12px;">
+                          ↺ Khôi phục
+                        </button>
+                      </form>
+                    @endif
+                  </div>
+                @empty
+                  <div class="text-center py-4 text-muted small rounded-3" style="background: #f8fafc; border: 1px dashed #cbd5e1;">
+                    Bạn chưa có phiên bản tùy chỉnh cá nhân nào cho bài học này.
+                  </div>
+                @endforelse
+              </div>
+            </div>
+          @else
+            <!-- Regular Student: ONLY sees their own personal version history (NO Admin history exposed) -->
+            @if(($activeVersionMeta['source'] ?? 'admin') === 'user')
+              <div class="d-flex justify-content-between align-items-center p-2.5 mb-3 rounded-3 flex-wrap gap-2" style="background: #eff6ff; border: 1px solid #bfdbfe;">
+                <span class="small text-primary fw-semibold">Bạn đang xem phiên bản tùy chỉnh cá nhân.</span>
+                <form action="{{ route('grammar.lesson.versions.reset-admin', $lesson->id) }}" method="POST">
+                  @csrf
+                  <button type="submit" class="btn btn-sm btn-primary fw-semibold" style="border-radius: 8px; font-size: 12px;">
+                    🔄 Về Bản chuẩn Admin
+                  </button>
+                </form>
+              </div>
+            @endif
+            @forelse(($userVersions ?? collect()) as $uv)
+              <div class="p-3 rounded-3 mb-2 d-flex justify-content-between align-items-center flex-wrap gap-2"
+                   style="background: {{ $uv->is_current ? '#eff6ff' : '#ffffff' }}; border: 1px solid {{ $uv->is_current ? '#93c5fd' : '#e2e8f0' }};">
+                <div>
+                  <div class="d-flex align-items-center gap-2 mb-0.5">
+                    <span class="fw-bold text-dark" style="font-size: 14px;">Phiên bản cá nhân v{{ $uv->version_number }}</span>
+                    @if($uv->is_current)
+                      <span class="badge rounded-pill bg-primary" style="font-size: 10.5px;">Đang sử dụng</span>
+                    @endif
+                  </div>
+                  <div class="small text-secondary">{{ $uv->change_note ?: 'Tùy chỉnh cá nhân' }}</div>
+                  <div class="text-muted" style="font-size: 11.5px;">{{ $uv->created_at?->format('H:i - d/m/Y') }}</div>
+                </div>
+                @if(!$uv->is_current)
+                  <form action="{{ route('grammar.lesson.versions.restore', [$lesson->id, $uv->id]) }}" method="POST">
+                    @csrf
+                    <button type="submit" class="btn btn-sm btn-outline-primary fw-semibold" style="border-radius: 8px; font-size: 12px;">
+                      ↺ Khôi phục
+                    </button>
+                  </form>
+                @endif
+              </div>
+            @empty
+              <div class="text-center py-4 text-muted small rounded-3" style="background: #f8fafc; border: 1px dashed #cbd5e1;">
+                Bạn chưa tùy chỉnh bài học này (đang xem Bản chuẩn Admin). Bấm <strong>✍️ Chế độ Biên tập</strong> để tạo phiên bản cá nhân đầu tiên!
+              </div>
+            @endforelse
+          @endif
+        </div>
+        <div class="modal-footer border-top px-4 py-2 d-flex justify-content-end" style="background: #f8fafc;">
+          <button type="button" class="btn btn-sm btn-secondary px-3 fw-semibold" data-bs-dismiss="modal" style="border-radius: 8px;">Đóng</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      // Sync visibility of editVersionOptionsBar with btnSaveHtml
+      const toggleEditBtn = document.getElementById('btnToggleEdit');
+      const saveBtn = document.getElementById('btnSaveHtml');
+      const optionsBar = document.getElementById('editVersionOptionsBar');
+      if (toggleEditBtn && saveBtn && optionsBar) {
+        toggleEditBtn.addEventListener('click', function () {
+          setTimeout(function () {
+            optionsBar.classList.toggle('d-none', saveBtn.classList.contains('d-none'));
+          }, 0);
+        });
+      }
+
+      const saveUrl = "{{ route('grammar.lesson.progress.save', $lesson->id) }}";
+      const deleteUrl = "{{ route('grammar.lesson.progress.delete', $lesson->id) }}";
+      const csrfToken = document.querySelector('input[name="_token"]')?.value || '{{ csrf_token() }}';
+
+      document.querySelectorAll('.js-toggle-criterion').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const key = btn.getAttribute('data-key');
+          const isActive = btn.getAttribute('data-active') === '1';
+          if (!key) return;
+
+          btn.disabled = true;
+          const url = isActive ? deleteUrl : saveUrl;
+          const payload = isActive
+            ? { knowledge_key: key }
+            : {
+                knowledge_key: key,
+                learned_date: new Date().toISOString().split('T')[0],
+                note: key === 'content_completed'
+                  ? 'Xác nhận đã học hết kiến thức trong Content'
+                  : 'Xác nhận đã làm bài tập ngữ pháp'
+              };
+
+          fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-TOKEN': csrfToken
+            },
+            body: JSON.stringify(payload)
+          })
+          .then(res => res.json())
+          .then(data => {
+            if (data.success) {
+              window.location.reload();
+            } else {
+              alert(data.message || 'Không thể cập nhật trạng thái điều kiện.');
+              btn.disabled = false;
+            }
+          })
+          .catch(() => {
+            alert('Lỗi kết nối máy chủ.');
+            btn.disabled = false;
+          });
+        });
+      });
+    });
+  </script>
 @endsection

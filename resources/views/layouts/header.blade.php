@@ -750,7 +750,7 @@
   @vite(['resources/css/app.css', 'resources/js/app.js'])
 
   <!-- Clean Theme 2020s Override Style -->
-  <link rel="stylesheet" href="{{ asset('assets/css/clean-theme.css') }}" />
+  <link rel="stylesheet" href="{{ asset('assets/css/clean-theme.css') }}?v={{ @filemtime(public_path('assets/css/clean-theme.css')) }}" />
 
   <!--  -->
 
